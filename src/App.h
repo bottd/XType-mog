@@ -37,6 +37,7 @@ class App : private chalet::Ui {
   void openOrCreate(const std::string& name);
   void openToday();
   void newZettel();
+  void findNote();
   void openNoteMenu();
   void fontSettingsMenu();
   void timezoneMenu();

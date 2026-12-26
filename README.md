@@ -6,8 +6,9 @@
 > - Notes are `.mg` files under `/XType/notes`, in the chalet's own folders
 >   (`journals/YYYY/MM/DD.mg`, `zettel/<id>-<slug>.mg`). They are always edited as
 >   plain text and saved as the bytes typed; there is no Markdown conversion.
-> - The home screen has **Today** and **New zettel** in place of New note, and
->   **All notes** browses the folders.
+> - The home screen has **Today** and **New zettel** in place of New note.
+>   **Find note** searches names and dates, and **All notes** browses the folders,
+>   zettels in folgezettel order.
 > - **Sync** goes both ways with the chalet, over chalet-ui's device route, in place
 >   of Google Drive. Only journal days and zettels sync. A note changed in both
 >   places takes the chalet's text, and the device's is kept under `conflicts`.

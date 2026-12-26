@@ -26,6 +26,7 @@
 #include "Net.h"
 #include "Share.h"
 #include "Storage.h"
+#include "xcore/NoteList.h"
 #include "xcore/Canvas.h"
 #include "xcore/Font.h"
 #include "xcore/FontData.h"
@@ -1157,21 +1158,20 @@ std::vector<std::string> listNotes() {
 
 std::vector<std::string> listFolder(const std::string& dir, const std::string& after, size_t limit) {
   ensureLoaded();
-  std::vector<std::string> names;
+  xcore::NotePage page(dir, after, limit);
   for (const auto& n : g_store.notes) {
     if (!xcore::isMogName(n.name) || n.name.compare(0, dir.size(), dir) != 0) continue;
     const size_t slash = n.name.find('/', dir.size());
-    names.push_back(slash == std::string::npos ? n.name : n.name.substr(0, slash + 1));
+    page.add(slash == std::string::npos ? n.name : n.name.substr(0, slash + 1));
   }
-  const bool newestFirst = dir.compare(0, 9, "journals/") == 0;
-  auto before = [&](const std::string& a, const std::string& b) {
-    return newestFirst ? xcore::nameLess(b, a) : xcore::nameLess(a, b);
-  };
-  std::sort(names.begin(), names.end(), before);
-  names.erase(std::unique(names.begin(), names.end()), names.end());
-  if (!after.empty()) names.erase(names.begin(), std::upper_bound(names.begin(), names.end(), after, before));
-  if (names.size() > limit) names.resize(limit);
-  return names;
+  return page.names;
+}
+
+std::vector<std::string> findNotes(const std::string& query, size_t limit) {
+  ensureLoaded();
+  xcore::NoteFinder finder(query, limit);
+  for (const auto& n : g_store.notes) finder.add(n.name);
+  return finder.names();
 }
 
 LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf, bool rawMarkdown) {

@@ -22,6 +22,7 @@
 #include "xcore/FontData.h"
 #include "xcore/HidKeyboard.h"
 #include "xcore/KeyLayout.h"
+#include "xcore/NoteList.h"
 #include "xcore/RichText.h"
 #include "xcore/Rtf.h"
 #include "xcore/TextBuffer.h"
@@ -2071,6 +2072,69 @@ static void testChaletSync() {
         if (old == baseBefore.end() || old->second != PretendSync::rev(t)) CHECK(kept(t));
       }
       if (r.finished) CHECK(s.card == s.server);
+    }
+  }
+}
+
+static void testNoteList() {
+  // chalet-ui's own cases (web/src/paths.test.ts).
+  const std::vector<std::string> order = {
+      "zettel/1-hello.mg", "zettel/1.1-dotted.mg", "zettel/1a-plato.mg", "zettel/1a2-early.mg", "zettel/1a2a.mg",
+      "zettel/1a10-late.mg", "zettel/1B-upper.mg", "zettel/1z-last.mg", "zettel/1aa-after-z.mg", "zettel/2-next.mg",
+      "zettel/10-ten.mg", "zettel/index.mg"};
+  auto page = [](const std::string& dir, const std::vector<std::string>& in, const std::string& after, size_t limit) {
+    NotePage p(dir, after, limit);
+    for (auto it = in.rbegin(); it != in.rend(); ++it) p.add(*it);
+    for (const std::string& n : in) p.add(n);  // twice counts once
+    return p.names;
+  };
+  CHECK(page("zettel/", order, "", 100) == order);
+  std::vector<std::string> paged;
+  for (std::string after;;) {
+    const std::vector<std::string> p = page("zettel/", order, after, 5);
+    paged.insert(paged.end(), p.begin(), p.end());
+    if (p.size() < 5) break;
+    after = p.back();
+  }
+  CHECK(paged == order);
+  CHECK(page("journals/", {"journals/2025/", "journals/2026/"}, "", 9).front() == "journals/2026/");
+  CHECK(page("", {"journals/", "zettel/"}, "", 9) == (std::vector<std::string>{"journals/", "zettel/"}));
+  CHECK(page("zettel/", order, "", 0).empty());
+
+  auto find = [](const std::vector<std::string>& in, const std::string& q, size_t limit = 50) {
+    NoteFinder f(q, limit);
+    for (auto it = in.rbegin(); it != in.rend(); ++it) f.add(*it);
+    return f.names();
+  };
+  using Names = std::vector<std::string>;
+  const Names notes = {"zettel/1a4a-metadata-versioning-notes.mg", "zettel/index.mg", "journals/2026/09/28.mg",
+                       "journals/2026/12/26.mg", "zettel/2-On-Notes.mg", "conflicts/journals-2026-12-26.mg"};
+  CHECK(find(notes, "notes meta") == Names{"zettel/1a4a-metadata-versioning-notes.mg"});
+  CHECK(find(notes, "NOTES") == (Names{"zettel/1a4a-metadata-versioning-notes.mg", "zettel/2-On-Notes.mg"}));
+  CHECK(find(notes, "2026-09-28") == Names{"journals/2026/09/28.mg"});
+  CHECK(find(notes, "2026-") == (Names{"journals/2026/12/26.mg", "journals/2026/09/28.mg", "conflicts/journals-2026-12-26.mg"}));
+  CHECK(find(notes, "  ").empty() && find(notes, "").empty() && find(notes, "mg").empty() && find(notes, "zzz").empty());
+  const Names found = {"zettel/1a-a-much-longer-name.mg", "zettel/1a2-mid-name.mg", "zettel/1a10-x.mg", "zettel/21a-y.mg"};
+  CHECK(find(found, "1a") == found);
+  CHECK(find(found, "1a", 2) == Names(found.begin(), found.begin() + 2));
+
+  // A sort needs one consistent order, whatever the names.
+  uint32_t x = 7;
+  auto rnd = [&](uint32_t n) { return (x = x * 1664525u + 1013904223u) >> 12, ((x >> 12) % n); };
+  Names odd;
+  for (int i = 0; i < 90; ++i) {
+    std::string s = rnd(4) ? "zettel/" : "";
+    for (uint32_t k = 1 + rnd(6); k > 0; --k) s.push_back("012aAbz-_./"[rnd(11)]);
+    odd.push_back(s + (rnd(5) ? ".mg" : "/"));
+  }
+  for (const auto& a : odd) {
+    CHECK(!noteLess(a, a));
+    for (const auto& b : odd) {
+      CHECK(a == b || noteLess(a, b) != noteLess(b, a));
+      if (!noteLess(a, b)) continue;
+      for (const auto& c : odd) {
+        if (noteLess(b, c)) CHECK(noteLess(a, c));
+      }
     }
   }
 }
@@ -5278,6 +5342,7 @@ int main() {
   testKeyLayouts();
   testUtil();
   testMogTypedLiterally();
+  testNoteList();
   testChaletSync();
   testChaletSyncMemory();
   testDrivePlanner();

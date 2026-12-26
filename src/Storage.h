@@ -40,10 +40,11 @@ SelfTest selfTest(int cycles);
 std::vector<std::string> listNotes();  // not Mog notes; names without ".rtf"/".md", sorted
 // One folder of Mog notes, for browsing: `dir` is relative to the notes folder
 // ("" is the top, else it ends in "/"). Returns up to `limit` entries that sort
-// after `after` ("" for the start), as full names; a folder's ends in "/". Only
-// a page is held in memory, however many notes the folder has. Folders of
-// digits (journal years, months) and journal days list newest first.
+// after `after` ("" for the start), as full names; a folder's ends in "/". The
+// order is xcore::NotePage's.
 std::vector<std::string> listFolder(const std::string& dir, const std::string& after, size_t limit);
+// The best matches for a query among all Mog notes, by name (xcore::NoteFinder).
+std::vector<std::string> findNotes(const std::string& query, size_t limit);
 std::string notePath(const std::string& name);
 bool noteExists(const std::string& name);
 bool noteIsMarkdown(const std::string& name);

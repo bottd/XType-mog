@@ -2261,7 +2261,7 @@ std::string formatNoteDetail(const std::string& name, const storage::NoteInfo& i
 
 // The X4's home: a plain list, worked with the buttons or the keyboard.
 void App::mainMenuText() {
-  enum Action { Today, New, Recent, AllNotes, FontSettings, Bluetooth, Wifi, Sync, Backlight, Launcher, OtherApp };
+  enum Action { Today, New, Find, Recent, AllNotes, FontSettings, Bluetooth, Wifi, Sync, Backlight, Launcher, OtherApp };
   constexpr size_t kRecentShown = 3;
   struct Entry {
     Action action;
@@ -2296,6 +2296,7 @@ void App::mainMenuText() {
     add(Today, "Today");
     add(New, "New zettel");
     menu.items.back().plus = true;
+    add(Find, "Find note", ">");
     const std::vector<storage::NoteInfo> infos = storage::noteInfos(recent);
     for (size_t k = 0; k < recent.size(); ++k) {
       const std::string& name = recent[k];
@@ -2336,6 +2337,9 @@ void App::mainMenuText() {
         break;
       case New:
         newZettel();
+        break;
+      case Find:
+        findNote();
         break;
       case Recent:
         if (selected.note == noteName_) {
@@ -2386,7 +2390,7 @@ void App::mainMenuText() {
     if (wantEditor_ && !noteName_.empty()) return;
     wantEditor_ = false;
     // After opening or creating a note that then failed to show, keep the menu on it.
-    if (!noteName_.empty() && (selected.action == Today || selected.action == New || selected.action == AllNotes)) selected = Entry{Recent, noteName_};
+    if (!noteName_.empty() && (selected.action == Today || selected.action == New || selected.action == Find || selected.action == AllNotes)) selected = Entry{Recent, noteName_};
   }
 }
 
@@ -3387,6 +3391,34 @@ void App::newZettel() {
       openOrCreate(name);
       return;
     }
+  }
+}
+
+// Finds a note by its name, or a journal day by its date.
+void App::findNote() {
+  constexpr size_t kShown = 40;
+  ui::TextField field;
+  field.maxLen = xcore::kMaxNoteNameLen;
+  while (textEntry("Find note", "Type part of a name or date, such as \"plato\", \"1a4\" or \"2026-12\", and press Enter.",
+                   field, "Find")) {
+    if (field.text.find_first_not_of(' ') == std::string::npos) continue;
+    progress("Find note", "Searching...");
+    std::vector<std::string> names = storage::findNotes(field.text, kShown + 1);
+    if (names.empty()) {
+      message("Nothing found", "No note's name has all of those words. The text inside notes is not searched.");
+      continue;
+    }
+    ui::Menu menu;
+    menu.title = "Found: " + field.text;
+    if (names.size() > kShown) {
+      names.pop_back();
+      menu.title = "First " + std::to_string(kShown) + ": " + field.text;
+    }
+    for (const std::string& name : names) menu.add(name.substr(0, name.size() - 3), "", true);
+    const int i = runMenu(menu, "Open");
+    if (i < 0) continue;  // back to the words, to change them
+    openOrCreate(names[static_cast<size_t>(i)]);
+    return;
   }
 }
 

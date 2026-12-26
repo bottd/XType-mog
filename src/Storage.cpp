@@ -21,6 +21,7 @@
 #include "xcore/Font.h"
 #include "xcore/FontData.h"
 #include "xcore/KeyLayout.h"
+#include "xcore/NoteList.h"
 #include "xcore/RichText.h"
 #include "xcore/Rtf.h"
 #include "xcore/Util.h"
@@ -641,16 +642,13 @@ std::vector<std::string> listNotes() {
   return names;
 }
 
-std::vector<std::string> listFolder(const std::string& dir, const std::string& after, size_t limit) {
-  std::vector<std::string> page;
+namespace {
+// Calls `each` with the full name of every folder (ending in "/") and Mog note in `dir`.
+void eachInFolder(const std::string& dir, const std::function<void(const std::string&)>& each) {
   std::string path = std::string(kNotesDir) + "/" + dir;
   path.pop_back();  // the '/' at the end
   FsFile d = SdMan.open(path.c_str());
-  if (!d || !d.isDirectory() || limit == 0) return page;
-  const bool newestFirst = dir.compare(0, 9, "journals/") == 0;
-  auto before = [&](const std::string& a, const std::string& b) {
-    return newestFirst ? xcore::nameLess(b, a) : xcore::nameLess(a, b);
-  };
+  if (!d || !d.isDirectory()) return;
   FsFile f;
   char name[256];
   while (f.openNext(&d, O_RDONLY)) {
@@ -658,21 +656,33 @@ std::vector<std::string> listFolder(const std::string& dir, const std::string& a
     const size_t len = f.getName(name, sizeof(name));
     f.close();
     if (len == 0 || name[0] == '.') continue;
-    std::string s = dir + name;
-    if (isDir) {
-      s += '/';
-    } else if (!xcore::isMogName(s)) {
-      continue;
-    }
-    if (!after.empty() && !before(after, s)) continue;
-    if (page.size() == limit) {
-      if (!before(s, page.back())) continue;
-      page.pop_back();
-    }
-    page.insert(std::lower_bound(page.begin(), page.end(), s, before), std::move(s));
+    const std::string full = dir + name + (isDir ? "/" : "");
+    if (isDir || xcore::isMogName(full)) each(full);
   }
-  d.close();
-  return page;
+}
+}  // namespace
+
+std::vector<std::string> listFolder(const std::string& dir, const std::string& after, size_t limit) {
+  xcore::NotePage page(dir, after, limit);
+  eachInFolder(dir, [&](const std::string& name) { page.add(name); });
+  return std::move(page.names);
+}
+
+std::vector<std::string> findNotes(const std::string& query, size_t limit) {
+  xcore::NoteFinder finder(query, limit);
+  std::vector<std::string> folders{""};
+  while (!folders.empty()) {
+    const std::string dir = std::move(folders.back());
+    folders.pop_back();
+    eachInFolder(dir, [&](const std::string& name) {
+      if (name.back() == '/') {
+        folders.push_back(name);
+      } else {
+        finder.add(name);
+      }
+    });
+  }
+  return finder.names();
 }
 
 LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf, bool rawMarkdown) {
