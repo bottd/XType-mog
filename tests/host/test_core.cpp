@@ -29,6 +29,7 @@
 #include "xcore/TouchKeyboard.h"
 #include "xcore/Ui.h"
 #include "xcore/Util.h"
+#include "xcore/Vim.h"
 
 using namespace xcore;
 
@@ -2135,6 +2136,182 @@ static void testNoteList() {
       for (const auto& c : odd) {
         if (noteLess(b, c)) CHECK(noteLess(a, c));
       }
+    }
+  }
+}
+
+// Plays keys to Vim over a plain-text note as App::editNote() does. Bytes stand
+// for keys: \x1b Escape, \r Enter, \b Backspace, and Ctrl with a letter for the
+// other control characters.
+struct VimNote {
+  TextBuffer buf;
+  Editor ed{buf};
+  std::string clip;
+  Vim vim{ed, buf, clip};
+  Vim::Result last;
+  VimNote(const std::string& text, size_t cursor) {
+    CHECK(buf.allocate(64 * 1024) && (text.empty() || buf.insert(0, text.data(), text.size())));
+    ed.setUndoLimit(12 * 1024);
+    ed.setLayout(kMonoFonts[2], 5000, 30);
+    ed.reset(cursor);
+    vim.reset();
+  }
+  void play(const std::string& keys) {
+    for (size_t i = 0; i < keys.size();) {
+      const auto c = static_cast<unsigned char>(keys[i]);
+      KeyEvent ev;
+      size_t n = 1;
+      if (c == 0x1b) {
+        ev.key = Key::Escape;
+      } else if (c == '\r') {
+        ev.key = Key::Enter;
+      } else if (c == '\b') {
+        ev.key = Key::Backspace;
+      } else {
+        ev.key = Key::Char;
+        ev.ctrl = c < 0x20;
+        if (c < 0x80) ev.ch = static_cast<char>(ev.ctrl ? c + 0x60 : c);
+        if (c >= 0x80 && i + 1 < keys.size()) {
+          n = 2;
+          ev.cp = static_cast<uint16_t>(((c & 0x1F) << 6) | (static_cast<unsigned char>(keys[i + 1]) & 0x3F));
+        }
+      }
+      i += n;
+      last = vim.key(ev);
+      if (last.handled) continue;
+      char utf8[4];
+      const size_t len = ev.ctrl ? 0 : keyEventUtf8(ev, utf8);
+      if (ev.key == Key::Char && len > 0) ed.type(utf8, len);
+      if (ev.key == Key::Enter) ed.type("\n", 1);
+      if (ev.key == Key::Backspace) ed.backspace();
+      vim.settle();
+    }
+  }
+};
+
+static void testVim() {
+  struct Case {
+    const char* text;
+    size_t cursor;
+    const char* keys;
+    const char* result;
+    size_t after;
+  };
+  static const Case kCases[] = {
+#include "vim_cases.inc"
+  };
+  auto unhex = [](const char* h) {
+    std::string out;
+    for (; h[0] && h[1]; h += 2) out.push_back(static_cast<char>(std::stoi(std::string(h, 2), nullptr, 16)));
+    return out;
+  };
+  for (const Case& c : kCases) {
+    VimNote n(unhex(c.text), c.cursor);
+    n.play(unhex(c.keys));
+    CHECK(contents(n.buf) == unhex(c.result) && n.ed.cursor() == c.after);
+  }
+
+  using Mode = Vim::Mode;
+  {
+    VimNote n("one two\nthree Two\nfour", 0);
+    CHECK(n.vim.mode() == Mode::Normal && n.vim.label() == "NORMAL");
+    n.play("2d");
+    CHECK(n.vim.label() == "NORMAL 2d");
+    n.play("\x1b/two\r");  // no capitals: either
+    CHECK(n.ed.cursor() == 4 && !n.vim.prompting());
+    n.play("n");
+    CHECK(n.ed.cursor() == 14);
+    n.play("n");  // and round again
+    CHECK(n.ed.cursor() == 4);
+    n.play("N");
+    CHECK(n.ed.cursor() == 14);
+    n.play("gg/Two\r");
+    CHECK(n.ed.cursor() == 14);
+    n.play("/zzz\r");
+    CHECK(n.last.problem != nullptr && n.ed.cursor() == 14);
+    n.play(":1\r");
+    CHECK(n.ed.cursor() == 6);
+    n.play(":x");
+    CHECK(n.vim.label() == ":x_");
+    n.play("\b\b");
+    CHECK(!n.vim.prompting());
+    n.play(":w\r");
+    CHECK(n.last.save && !n.last.leave);
+    n.play(":wq\r");
+    CHECK(n.last.save && n.last.leave);
+    n.play("ZZ");
+    CHECK(n.last.leave);
+    n.play(":nope\r");
+    CHECK(n.last.problem != nullptr);
+    CHECK(contents(n.buf) == "one two\nthree Two\nfour");
+  }
+  {
+    // An insert, and the line it opened, are one undo; so is a change.
+    VimNote n("a\nb", 0);
+    n.play("ohello big world\rand more\x1b");
+    CHECK(contents(n.buf) == "a\nhello big world\nand more\nb" && n.vim.mode() == Mode::Normal);
+    n.play("u");
+    CHECK(contents(n.buf) == "a\nb");
+    n.play("\x12");
+    CHECK(contents(n.buf) == "a\nhello big world\nand more\nb");
+    n.play("uciwzap zip\x1bj.");
+    CHECK(contents(n.buf) == "zap zip\nzap zip");
+    n.play("uu");
+    CHECK(contents(n.buf) == "a\nb");
+    n.play("Aone two\x17");  // Ctrl+W while typing
+    CHECK(contents(n.buf) == "aone \nb" && n.vim.mode() == Mode::Insert);
+  }
+  {
+    // Mog is typed as it is, and lists of it can be moved about.
+    VimNote n("", 0);
+    n.play("i- [ ] \\**plain\\** ``code``\r- [x] two\x1b");
+    CHECK(contents(n.buf) == "- [ ] \\**plain\\** ``code``\n- [x] two");
+    n.play("ddP");
+    CHECK(contents(n.buf) == "- [x] two\n- [ ] \\**plain\\** ``code``");
+  }
+  {
+    // Selected with other keys, a selection is Vim's to act on.
+    VimNote n("one two", 0);
+    n.ed.wordRight(true);
+    n.vim.settle();
+    CHECK(n.vim.mode() == Mode::Visual);
+    n.play("d");
+    CHECK(contents(n.buf) == "two" && n.clip == "one " && n.vim.mode() == Mode::Normal);
+  }
+  {
+    // More than the clipboard should hold: nothing is lost.
+    std::string big;
+    while (big.size() < 2 * Vim::kMaxCut) big += "a line of a long note\n";
+    VimNote n(big, 0);
+    n.play("dG");
+    CHECK(n.last.problem != nullptr && contents(n.buf) == big);
+    n.play("VGd");
+    CHECK(n.last.problem != nullptr && contents(n.buf) == big && n.vim.visual());
+  }
+  // Any keys at all: the text stays UTF-8 and the cursor on a character.
+  uint32_t x = 99;
+  auto rnd = [&](uint32_t n) { return x = x * 1664525u + 1013904223u, (x >> 12) % n; };
+  static const char* const kKeys[] = {"h", "j", "k", "l", "w", "b", "e", "0", "$", "g", "G", "{", "}", "d", "c", "y", "i", "a", "o",
+                                      "O", "v", "V", "p", "P", "x", "r", "~", "J", "u", "\x12", ".", "f", "t", ";", ",", "2", "9", "(",
+                                      "\"", "\x1b", "\x1b", "\x1b", "\r", "\b", "\xC3\xA9", " ", "/", "?", "n", ":", "s", "\x04", "\x15", "\x17"};
+  for (int run = 0; run < 150; ++run) {
+    VimNote n("caf\xC3\xA9 (one) \"two\"\n\n\xC3\xA9t\xC3\xA9\n  last", 0);
+    for (int k = 0; k < 120; ++k) {
+      n.play(kKeys[rnd(sizeof(kKeys) / sizeof(kKeys[0]))]);
+      const std::string text = contents(n.buf);
+      const size_t at = n.ed.cursor();
+      CHECK(at <= text.size() && (at == text.size() || (static_cast<unsigned char>(text[at]) & 0xC0) != 0x80));
+      // Visual mode shows what it holds, but for an empty last line.
+      if (n.vim.visual()) CHECK(n.ed.hasSelection() || at == text.size());
+      if (n.vim.mode() == Mode::Normal) CHECK(!n.ed.hasSelection());
+      bool whole = true;
+      for (size_t i = 0; i < text.size() && whole; ++i) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        if (c == 0xC3) whole = i + 1 < text.size() && (static_cast<unsigned char>(text[++i]) & 0xC0) == 0x80;
+        else whole = c < 0x80;
+      }
+      CHECK(whole);
+      if (text.size() > 4000) break;
     }
   }
 }
@@ -5343,6 +5520,7 @@ int main() {
   testUtil();
   testMogTypedLiterally();
   testNoteList();
+  testVim();
   testChaletSync();
   testChaletSyncMemory();
   testDrivePlanner();

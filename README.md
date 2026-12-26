@@ -9,6 +9,10 @@
 > - The home screen has **Today** and **New zettel** in place of New note.
 >   **Find note** searches names and dates, and **All notes** browses the folders,
 >   zettels in folgezettel order.
+> - Notes are edited with **Vim keys**: motions, counts, `d` `c` `y` with text
+>   objects, visual mode, `.`, `u`, `/` and `n`. `:q`, `ZZ` or the Back button leaves
+>   a note (Esc no longer does). There are no registers, macros or marks. The keys
+>   are listed in `lib/xcore/include/xcore/Vim.h`.
 > - **Sync** goes both ways with the chalet, over chalet-ui's device route, in place
 >   of Google Drive. Only journal days and zettels sync. A note changed in both
 >   places takes the chalet's text, and the device's is kept under `conflicts`.

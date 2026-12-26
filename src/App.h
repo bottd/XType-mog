@@ -15,10 +15,11 @@
 #include "xcore/TextBuffer.h"
 #include "xcore/TouchKeyboard.h"
 #include "xcore/Ui.h"
+#include "xcore/Vim.h"
 
 class App : private chalet::Ui {
  public:
-  App() : editor_(buf_) {}
+  App() : editor_(buf_), vim_(editor_, buf_, clipboard_) {}
   void begin();
   [[noreturn]] void run();
 
@@ -130,6 +131,8 @@ class App : private chalet::Ui {
   bool inBluetoothMenu_ = false;
   uint32_t bleDisconnectedSinceMs_ = 0;
   std::string clipboard_;
+  xcore::Vim vim_;
+  bool vimKeys_ = false;  // keys are going to a note: Ctrl+R is Vim's
 
   std::string noteName_;        // empty: no note open
   bool noteIsMog_ = false;      // true when the open note is a .mg file: always plain text

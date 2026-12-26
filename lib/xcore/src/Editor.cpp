@@ -297,6 +297,7 @@ void Editor::undoBegin(UndoKind kind) {
   if (undoDepth_++ > 0) return;
   open_ = UndoStep{};
   open_.kind = kind;
+  open_.group = undoGroup_;
   open_.cursorBefore = static_cast<uint32_t>(cursor_);
   open_.bytes = kUndoStepCost;
   undoTooBig_ = false;
@@ -350,7 +351,7 @@ void Editor::undoEnd() {
   // spaces after it); a run of Backspace or Delete joins into one step.
   if (!undo_.empty()) {
     UndoStep& prev = undo_.back();
-    const bool contiguous = !runBroken && prev.cursorAfter == open_.cursorBefore &&
+    const bool contiguous = !runBroken && prev.group == open_.group && prev.cursorAfter == open_.cursorBefore &&
                             prev.bytes + open_.bytes < kUndoMergeMax;
     bool join = false;
     if (contiguous) {
@@ -439,6 +440,25 @@ bool Editor::undoApply(UndoStep& step, bool forward) {
 
 bool Editor::undo() {
   if (undo_.empty()) return false;
+  const uint32_t group = undo_.back().group;
+  undoOne();
+  // While a group is still being recorded, its steps go one at a time.
+  while (group != 0 && group != undoGroup_ && !undo_.empty() && undo_.back().group == group) undoOne();
+  return true;
+}
+
+bool Editor::redo() {
+  if (redo_.empty()) return false;
+  const uint32_t group = redo_.back().group;
+  const size_t at = redo_.back().ops.front().pos;
+  redoOne();
+  while (group != 0 && !redo_.empty() && redo_.back().group == group) redoOne();
+  if (group != 0) moveTo(at < buf_.size() ? at : buf_.size());  // where the change begins
+  return true;
+}
+
+bool Editor::undoOne() {
+  if (undo_.empty()) return false;
   UndoStep step = std::move(undo_.back());
   undo_.pop_back();
   undoBytes_ -= step.bytes;
@@ -450,7 +470,7 @@ bool Editor::undo() {
   return true;
 }
 
-bool Editor::redo() {
+bool Editor::redoOne() {
   if (redo_.empty()) return false;
   UndoStep step = std::move(redo_.back());
   redo_.pop_back();
@@ -698,6 +718,13 @@ void Editor::movePage(int dir, bool select) {
   if (topLine.start != top_) viewMoved_ = true;
   top_ = topLine.start;
   halfPage_ = static_cast<int>(paginate ? k * 2 : k);
+  settle(select);
+}
+
+void Editor::moveTo(size_t offset, bool select, bool keepColumn) {
+  keepView_ = false;
+  if (!keepColumn) preferredX_ = -1;
+  cursor_ = offset;
   settle(select);
 }
 

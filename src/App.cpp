@@ -211,7 +211,7 @@ bool App::nextEvent(KeyEvent& ev, uint32_t waitMs, hw::TouchEvent* touchOut) {
       hw::setPowerSaving(false);
       wakeBacklight();
       lastInputMs_ = millis();
-      if (isCmdChar(ev, 'r')) {
+      if (isCmdChar(ev, 'r') && !(vimKeys_ && vim_.mode() != xcore::Vim::Mode::Insert)) {
         if (!ev.repeat) hw::show(hw::Refresh::Clean);
         continue;
       }
@@ -1386,6 +1386,7 @@ bool App::openNote(const std::string& name, uint32_t cursor) {
   saveFailed_ = false;
   applyLayout();
   editor_.reset(cursor);
+  vim_.reset();
   const bool wasMostRecent = !settings_.recent.empty() && settings_.recent.front() == name;
   noteRecent(name);
   if (settings_.lastNote != name || settings_.cursor != cursor || !wasMostRecent) {
@@ -1631,8 +1632,13 @@ void App::editNote() {
     uint32_t wait = dirty ? 0 : ((doubleTapDragActive || (touch && tapCount == 1)) ? 15 : 40);
     // Apply everything that is pending before drawing: one refresh then covers
     // a whole burst of typing.
-    while (!firstDraw && !leave && !settings && !kbSetup &&
-           nextEvent(ev, wait, touch ? &tev : nullptr)) {
+    auto nextKey = [&] {
+      vimKeys_ = true;
+      const bool got = nextEvent(ev, wait, touch ? &tev : nullptr);
+      vimKeys_ = false;
+      return got;
+    };
+    while (!firstDraw && !leave && !settings && !kbSetup && nextKey()) {
       wait = 0;
       if (editor_.clearFindHighlight()) dirty = true;
       bool edited = false;
@@ -1901,6 +1907,25 @@ void App::editNote() {
       holdSelectingText = false;
       doubleTapDragActive = false;
       doubleTapDragged = false;
+      if (const xcore::Vim::Result v = vim_.key(ev); v.handled) {
+        if (caretHidden_) caretPeek_ = true;
+        if (vim_.prompting() && barHidden_) {  // the prompt is in the bar
+          barHidden_ = false;
+          applyLayout(true);
+          relaid = true;
+        }
+        if (v.edited) lastEditMs_ = millis();
+        if (v.jumped) forcePage = true;
+        if (v.save) saveNow();
+        if (v.leave) leave = true;
+        if (v.problem) {
+          message("Vim", v.problem);
+          forceClean = true;
+        }
+        if (v.full) warnNoteFull();
+        dirty = true;
+        continue;
+      }
       const bool word = ev.ctrl || ev.alt;
       // Bold, italic, underline: on a selection, or else for what is typed next.
       auto style = [&](uint8_t bit) {
@@ -2095,6 +2120,7 @@ void App::editNote() {
       }
       if (edited) lastEditMs_ = millis();
       if (full) warnNoteFull();
+      vim_.settle();
       dirty = true;
     }
 
@@ -2146,7 +2172,8 @@ void App::editNote() {
       lastDrawnHasSel = curHasSel;
       lastDrawnSelS = curSelS;
       lastDrawnSelE = curSelE;
-      const bool showSelBar = curHasSel && !doubleTapDragActive && !holdSelectingText;
+      // No help bar in visual mode: its keys are Vim's, and the text would move for it.
+      const bool showSelBar = curHasSel && !vim_.visual() && !doubleTapDragActive && !holdSelectingText;
       const bool showPasteFloat =
           touch && !curHasSel && !clipboard_.empty() && !doubleTapDragActive && !holdSelectingText;
       if (showSelBar != selBarVisible_) {
@@ -2165,6 +2192,11 @@ void App::editNote() {
       }
       c.clear();
       const ui::TextArea area = noteArea();
+      if (settings_.caretStyle != xcore::CaretStyle::Hidden) {
+        // A bar between characters while typing, a line under one otherwise.
+        editor_.setCaretStyle(vim_.mode() == xcore::Vim::Mode::Insert ? xcore::CaretStyle::Line
+                                                                      : xcore::CaretStyle::Underline);
+      }
       const uint32_t drawStart = millis();
       const bool scrolled = editor_.draw(c, area.x, area.y, !caretHidden_ || caretPeek_);
       if (millis() - drawStart > 25) Serial.printf("[edit] draw %u ms\n", static_cast<unsigned>(millis() - drawStart));
@@ -2210,11 +2242,11 @@ void App::editNote() {
                    keyboard::capsLock() ? "CAPS " : "");
           const size_t nl = strlen(notices);
           if (nl > 0) notices[nl - 1] = '\0';  // the trailing space
-          noteBar = ui::drawNoteTopBar(c, noteName_.c_str(), page, oskVisible_, notices, !keyboard::connected(),
+          noteBar = ui::drawNoteTopBar(c, (vim_.label() + "   " + noteName_).c_str(), page, oskVisible_, notices, !keyboard::connected(),
                                        styleMask, halfPage > 0);
         } else {
           noteBar = {};
-          drawStatus(noteName_.c_str(), page, false, false, false, styleMask);
+          drawStatus((vim_.label() + "   " + noteName_).c_str(), page, false, false, false, styleMask);
         }
       }
       // Three kinds of update. Arriving in the note (it was just opened, or a

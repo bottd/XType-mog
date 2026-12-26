@@ -123,6 +123,9 @@ class Editor {
   bool redo();
   bool canUndo() const { return !undo_.empty(); }
   bool canRedo() const { return !redo_.empty(); }
+  // Edits made between these are undone and redone as one, cursor and all.
+  void beginUndoGroup() { undoGroup_ = ++undoGroups_; }
+  void endUndoGroup() { undoGroup_ = 0; }
   void setUndoLimit(size_t bytes);
   void clearUndo();
 
@@ -138,6 +141,9 @@ class Editor {
   bool deleteWordBack();
 
   // --- Movement --------------------------------------------------------------
+  // To a byte offset, which must begin a character. keepColumn: up() and down()
+  // still aim for the column they did.
+  void moveTo(size_t offset, bool select = false, bool keepColumn = false);
   void left(bool select = false);
   void right(bool select = false);
   void wordLeft(bool select = false);
@@ -275,6 +281,7 @@ class Editor {
     uint32_t cursorBefore = 0;
     uint32_t cursorAfter = 0;
     UndoKind kind = UndoKind::Other;
+    uint32_t group = 0;  // steps with the same one, not 0, go together
     uint32_t bytes = 0;
   };
   struct UndoScope;  // one user action: opens a step, closes it on the way out
@@ -283,10 +290,14 @@ class Editor {
   void undoNote(bool insert, size_t pos, const char* text, size_t len);
   void undoTrim();
   bool undoApply(UndoStep& step, bool forward);
+  bool undoOne();
+  bool redoOne();
   std::vector<UndoStep> undo_;
   std::vector<UndoStep> redo_;
   UndoStep open_;             // the step being recorded
   int undoDepth_ = 0;
+  uint32_t undoGroup_ = 0;  // the group being recorded, or 0
+  uint32_t undoGroups_ = 0;
   bool undoReplaying_ = false;
   bool undoTooBig_ = false;   // the open step outgrew the limit: the history cannot hold it
   bool undoRunBroken_ = false;  // the cursor was moved since the last step: a run of typing ends
