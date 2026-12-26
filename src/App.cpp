@@ -12,6 +12,7 @@
 #include "Keyboard.h"
 #include "Net.h"
 #include "Share.h"
+#include "xcore/ChaletSync.h"
 #include "xcore/Font.h"
 #include "xcore/FontData.h"
 #include "xcore/KeyLayout.h"
@@ -110,6 +111,15 @@ bool backPressed() {
     }
   }
   return false;
+}
+
+// Any button or key at all, once the press that began the sleep is over.
+uint32_t g_sleepSyncMs = 0;
+bool sleepSyncSkipped() {
+  bool pressed = false;
+  KeyEvent ev;
+  while (hw::pollButton(ev) || console::poll(ev)) pressed = true;
+  return pressed && millis() - g_sleepSyncMs > 1500;
 }
 
 // Returns +1 for forward (swipe up or left), -1 for backward (swipe down or right).
@@ -1409,6 +1419,7 @@ bool App::saveNow() {
   if (noteName_.empty() || buf_.revision() == savedRevision_) return true;
   lastSaveAttemptMs_ = millis();
   if (storage::saveNote(noteName_, buf_)) {
+    if (xcore::isChaletName(noteName_)) storage::setChaletPending(true);
     savedRevision_ = buf_.revision();
     dirtySinceMs_ = 0;
     saveFailed_ = false;
@@ -4008,9 +4019,15 @@ void App::wifiSetup() {
 
 // --- Sync ------------------------------------------------------------------------------
 
-void App::status(const char* line) { progress("Chalet", line); }
+void App::status(const char* line) {
+  if (sleepSync_) {
+    progress("Syncing before sleep", (std::string(line) + "\n\nPress any button to skip.").c_str());
+  } else {
+    progress("Chalet", line);
+  }
+}
 
-bool App::cancelled() { return backPressed(); }
+bool App::cancelled() { return sleepSync_ ? sleepSyncSkipped() : backPressed(); }
 
 // Sync / Save, from the home screen: sync now, or forget the chalet.
 void App::syncMenu() {
@@ -4083,6 +4100,54 @@ void App::syncMenu() {
   }
 }
 
+namespace {
+// The first saved network that is there, or null.
+const storage::WifiCredential* savedInRange(const std::vector<storage::WifiCredential>& saved,
+                                            const std::vector<net::Network>& visible) {
+  for (const auto& cred : saved) {
+    for (const auto& n : visible) {
+      if (n.ssid == cred.ssid) return &cred;
+    }
+  }
+  return nullptr;
+}
+}  // namespace
+
+// What was written goes to the chalet on the way to sleep, when nobody is waiting
+// to type. Nothing here asks anything or stands in the way of sleeping: what does
+// not get across stays on the card for the next time. Returns a line for the
+// sleep screen, or null.
+const char* App::syncBeforeSleep() {
+  static constexpr const char* kNotSynced = "Not synced yet. Your notes are on the SD card.";
+  if (!chalet::configured() || !storage::chaletPending()) return nullptr;
+  const std::vector<storage::WifiCredential> saved = storage::loadWifi();
+  if (saved.empty()) return nullptr;
+  hw::setPowerSaving(false);
+  g_sleepSyncMs = millis();
+  sleepSync_ = true;
+  progress("Syncing before sleep", "Press any button to skip.");
+  suspendNote();
+  if (!noteName_.empty()) return kNotSynced;  // it could not be saved: see syncNow()
+  for (int tries = 0; tries < 50 && !keyboard::end(); ++tries) delay(100);
+
+  const std::vector<net::Network> visible = net::scan();
+  const storage::WifiCredential* use = savedInRange(saved, visible);
+  bool ok = use && !sleepSyncSkipped() &&
+            net::connect(use->ssid, use->password, kWifiTimeoutMs, sleepSyncSkipped) == net::ConnectResult::Connected;
+  bool fresh = false;
+  ok = ok && net::syncClock(storage::timezone().c_str(), storage::clockValid(), 8000, sleepSyncSkipped, &fresh);
+  if (fresh) storage::clockSynced();
+  chalet::Result result;
+  if (ok) {
+    result = chalet::sync(*this, settings_.recent);
+    logHeap("sync before sleep: done");
+    Serial.printf("[chalet] before sleep: %s\n", result.message.c_str());
+  }
+  net::off();
+  if (result.conflicts > 0) return "A note changed in two places. See All notes, conflicts.";
+  return result.ok ? nullptr : kNotSynced;
+}
+
 bool App::syncNow() {
   hw::setPowerSaving(false);
   if (!chalet::configured()) {
@@ -4137,16 +4202,7 @@ bool App::syncNow() {
   std::string failure;
   if (!(restartBt || keyboard::running())) progress("Chalet", "Looking for your Wi-Fi network...");
   const std::vector<net::Network> visible = net::scan();
-  const storage::WifiCredential* use = nullptr;
-  for (const auto& cred : saved) {
-    for (const auto& n : visible) {
-      if (n.ssid == cred.ssid) {
-        use = &cred;
-        break;
-      }
-    }
-    if (use) break;
-  }
+  const storage::WifiCredential* use = savedInRange(saved, visible);
   bool outOfRange = false;
   if (!use) {
     outOfRange = true;
@@ -4456,9 +4512,10 @@ void App::sleep(bool userRequested) {
   }
   const bool saved = buf_.revision() == savedRevision_ || noteName_.empty();
   rememberPosition();
+  const char* notice = saved ? syncBeforeSleep() : "The last changes could not be saved.";
   xcore::Canvas& c = hw::canvas();
   c.clear();
-  ui::drawSleepScreen(c, saved ? nullptr : "The last changes could not be saved.");
+  ui::drawSleepScreen(c, notice);
   hw::show(hw::Refresh::Clean);
   storage::clockCheckpoint();
   for (int tries = 0; tries < 30 && !keyboard::end(); ++tries) delay(100);

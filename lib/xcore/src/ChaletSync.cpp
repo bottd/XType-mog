@@ -1,6 +1,7 @@
 #include "xcore/ChaletSync.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <deque>
 
@@ -11,6 +12,7 @@ namespace xcore {
 namespace {
 
 constexpr size_t kRevisionLen = 64;
+constexpr size_t kStampLen = 8;
 // New notes sent in one sync; the next one sends the rest.
 constexpr size_t kMaxFresh = 200;
 
@@ -18,6 +20,7 @@ struct Line {
   bool some = false;
   std::string path;
   std::string revision;
+  uint32_t stamp = 0;
 };
 
 bool parseLine(const std::string& text, Line& out) {
@@ -26,7 +29,16 @@ bool parseLine(const std::string& text, Line& out) {
     const char c = text[i];
     if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
   }
-  out.path = text.substr(kRevisionLen + 1);
+  size_t at = kRevisionLen + 1;
+  char* end = nullptr;
+  out.stamp = 0;
+  if (text.size() > at + kStampLen && text[at + kStampLen] == ' ') {
+    const std::string stamp = text.substr(at, kStampLen);
+    out.stamp = static_cast<uint32_t>(std::strtoul(stamp.c_str(), &end, 16));
+    if (*end != '\0') return false;
+    at += kStampLen + 1;
+  }
+  out.path = text.substr(at);
   out.revision = text.substr(0, kRevisionLen);
   return isChaletName(out.path);
 }
@@ -59,6 +71,27 @@ uint64_t pathKey(const std::string& path) {
 // The keys of every known note. In small blocks (a deque), because the device
 // rarely has a large one free, and running out of memory restarts it.
 using Keys = std::deque<uint64_t>;
+
+// The stamps of the files on the card, by path. Half a key is enough to find one
+// by: a mix-up of two notes would need their stamps to be the same as well.
+class Stamps {
+ public:
+  void add(uint64_t key, uint32_t stamp) { all_.push_back({half(key), stamp}); }
+  void ready() { std::sort(all_.begin(), all_.end(), [](const One& a, const One& b) { return a.key < b.key; }); }
+  uint32_t of(const std::string& path) const {
+    const uint32_t key = half(pathKey(path));
+    const auto at = std::lower_bound(all_.begin(), all_.end(), key, [](const One& a, uint32_t k) { return a.key < k; });
+    return at != all_.end() && at->key == key ? at->stamp : 0;
+  }
+
+ private:
+  struct One {
+    uint32_t key;
+    uint32_t stamp;
+  };
+  static uint32_t half(uint64_t key) { return static_cast<uint32_t>(key ^ (key >> 32)); }
+  std::deque<One> all_;
+};
 
 // Whether the server's list came through whole, and how many notes it has.
 bool checkRemote(SyncIo& io, Keys& keys) {
@@ -112,6 +145,7 @@ SyncSummary syncNotes(SyncIo& io) {
   Line remote;
   Line base;
   std::vector<std::string> fresh;  // on the card, in neither list
+  Stamps stamps;
   size_t total = 0;
   {
     Keys keys;
@@ -128,9 +162,14 @@ SyncSummary syncNotes(SyncIo& io) {
     }
     std::sort(keys.begin(), keys.end());
     std::string path;
-    while (fresh.size() < kMaxFresh && io.nextLocal(path)) {
-      if (isChaletName(path) && !std::binary_search(keys.begin(), keys.end(), pathKey(path))) fresh.push_back(path);
+    uint32_t stamp = 0;
+    while (io.nextLocal(path, stamp)) {
+      if (!isChaletName(path)) continue;
+      const uint64_t key = pathKey(path);
+      stamps.add(key, stamp);
+      if (fresh.size() < kMaxFresh && !std::binary_search(keys.begin(), keys.end(), key)) fresh.push_back(path);
     }
+    stamps.ready();
     std::sort(fresh.begin(), fresh.end());
     total += fresh.size();
   }
@@ -143,8 +182,11 @@ SyncSummary syncNotes(SyncIo& io) {
   size_t nextFresh = 0;
   size_t done = 0;
   bool stopped = false;
-  auto record = [&](const std::string& path, const std::string& revision) {
-    if (!revision.empty() && !io.record(path, revision)) sum.recorded = false;
+  auto record = [&](const std::string& path, const std::string& revision, uint32_t stamp) {
+    if (revision.empty()) return;
+    char hex[kStampLen + 3];
+    std::snprintf(hex, sizeof(hex), " %08x ", static_cast<unsigned>(stamp));
+    if (!io.record(revision + hex + path)) sum.recorded = false;
   };
 
   while (remote.some || base.some || nextFresh < fresh.size()) {
@@ -157,12 +199,14 @@ SyncSummary syncNotes(SyncIo& io) {
     if (nextFresh < fresh.size()) consider(fresh[nextFresh]);
     std::string there;
     std::string before;
+    uint32_t beforeStamp = 0;
     if (remote.some && remote.path == path) {
       there = remote.revision;
       advance(io, true, remote);
     }
     if (base.some && base.path == path) {
       before = base.revision;
+      beforeStamp = base.stamp;
       advance(io, false, base);
     }
     if (nextFresh < fresh.size() && fresh[nextFresh] == path) ++nextFresh;
@@ -170,13 +214,16 @@ SyncSummary syncNotes(SyncIo& io) {
     if (!stopped && !io.proceed(done, total)) stopped = true;
     ++done;
     if (stopped) {
-      record(path, before);  // as it was: the next sync takes it up
+      record(path, before, beforeStamp);  // as it was: the next sync takes it up
       continue;
     }
     std::string here;
-    if (!io.localRevision(path, here)) {
+    uint32_t stamp = stamps.of(path);
+    if (stamp != 0 && stamp == beforeStamp) {
+      here = before;
+    } else if (!io.localRevision(path, here)) {
       ++sum.later;
-      record(path, before);
+      record(path, before, beforeStamp);
       continue;
     }
 
@@ -191,7 +238,7 @@ SyncSummary syncNotes(SyncIo& io) {
         now = here;
         break;
       case SyncAction::Download:
-        step = io.download(path, now);
+        step = io.download(path, now, stamp);
         if (step == SyncStep::Ok) ++sum.downloaded;
         break;
       case SyncAction::Upload:
@@ -205,7 +252,7 @@ SyncSummary syncNotes(SyncIo& io) {
           break;
         }
         ++sum.conflicts;
-        step = io.download(path, now);
+        step = io.download(path, now, stamp);
         failed.clear();
         break;
       case SyncAction::Remove:
@@ -217,10 +264,10 @@ SyncSummary syncNotes(SyncIo& io) {
         break;
     }
     if (step == SyncStep::Ok) {
-      record(path, now);
+      record(path, now, stamp);
     } else {
       ++sum.later;
-      record(path, failed);
+      record(path, failed, beforeStamp);
       if (step == SyncStep::Stop) stopped = true;
     }
   }

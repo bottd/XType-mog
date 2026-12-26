@@ -16,6 +16,7 @@ struct Ui {
 
 struct Result {
   bool ok = false;
+  int conflicts = 0;
   std::string title;    // on failure
   std::string message;  // what to tell the user (always set)
 };

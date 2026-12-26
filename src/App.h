@@ -54,6 +54,7 @@ class App : private chalet::Ui {
   void wifiSetup();
   void wifiSwitch(const storage::WifiCredential& cred);
   bool syncNow();
+  const char* syncBeforeSleep();
   void syncMenu();
   // The card's notes and books in a browser, over the device's own hotspot or
   // a Wi-Fi network it joins (Share.h). Returns when sharing has stopped.
@@ -157,6 +158,7 @@ class App : private chalet::Ui {
   uint32_t pendingWords_ = 0;
   uint32_t pendingSavedAt_ = 0;
 
+  bool sleepSync_ = false;  // the sync under way is the one before sleep
   std::string suspendedName_;
   uint32_t suspendedCursor_ = 0;
 };

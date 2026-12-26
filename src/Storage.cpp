@@ -1050,4 +1050,20 @@ void setChaletSyncedAt(uint32_t when) {
   prefs.end();
 }
 
+bool chaletPending() {
+  Preferences prefs;
+  if (!prefs.begin(kNvsNamespace, true)) return false;
+  const bool pending = prefs.getBool("chPend", false);
+  prefs.end();
+  return pending;
+}
+
+void setChaletPending(bool pending) {
+  if (chaletPending() == pending) return;  // every save asks; the chip's storage wears
+  Preferences prefs;
+  if (!prefs.begin(kNvsNamespace, false)) return;
+  prefs.putBool("chPend", pending);
+  prefs.end();
+}
+
 }  // namespace storage

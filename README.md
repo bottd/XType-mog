@@ -17,7 +17,8 @@
 >   of Google Drive. Only journal days and zettels sync. A note changed in both
 >   places takes the chalet's text, and the device's is kept under `conflicts`.
 >   Deleting on the device does not delete in the chalet; a note gone from the
->   chalet moves to `removed`.
+>   chalet moves to `removed`. **Sync now** does it at once; what you wrote is also
+>   synced on the way to sleep, when a saved Wi-Fi network is there.
 >
 > Set sync up once over USB (needs `pyserial`); the token is kept in the chip, not on
 > the card: `tools/x4.py chalet https://chalet-sync.drake.bot`

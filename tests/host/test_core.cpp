@@ -1894,6 +1894,21 @@ struct PretendSync : SyncIo {
   int failAt = -1, steps = 0;  // the step that finds the network gone
   int asides = 0;
   bool cutList = false;
+  int reads = 0;  // notes read for their revision
+  std::map<std::string, std::string> stamped;  // the text each file had when it got its stamp
+  std::map<std::string, uint32_t> stamps;
+  uint32_t lastStamp = 0;
+  bool clockSet = true;
+
+  // As a file system does: a file that changed has a new time.
+  uint32_t stampOf(const std::string& p) {
+    if (!clockSet) return 0;
+    if (!stamps.count(p) || stamped[p] != card[p]) {
+      stamped[p] = card[p];
+      stamps[p] = ++lastStamp;
+    }
+    return stamps[p];
+  }
 
   static std::string rev(const std::string& text) {
     if (text.empty()) return {};
@@ -1921,17 +1936,24 @@ struct PretendSync : SyncIo {
   void rewind() override { r = b = 0; }
   bool remoteLine(std::string& o) override { return r < remoteLines.size() ? (o = remoteLines[r++], true) : false; }
   bool baseLine(std::string& o) override { return b < baseLines.size() ? (o = baseLines[b++], true) : false; }
-  bool nextLocal(std::string& o) override { return l < localNames.size() ? (o = localNames[l++], true) : false; }
+  bool nextLocal(std::string& o, uint32_t& stamp) override {
+    if (l >= localNames.size()) return false;
+    o = localNames[l++];
+    stamp = stampOf(o);
+    return true;
+  }
   bool localRevision(const std::string& p, std::string& o) override {
+    ++reads;
     o = card.count(p) ? rev(card[p]) : "";
     return true;
   }
   bool down() { return failAt >= 0 && steps++ >= failAt; }
-  SyncStep download(const std::string& p, std::string& o) override {
+  SyncStep download(const std::string& p, std::string& o, uint32_t& stamp) override {
     if (down()) return SyncStep::Stop;
     if (!server.count(p)) return SyncStep::Later;
     card[p] = server[p];
     o = rev(card[p]);
+    stamp = stampOf(p);
     return SyncStep::Ok;
   }
   SyncStep upload(const std::string& p, const std::string& expected) override {
@@ -1946,9 +1968,10 @@ struct PretendSync : SyncIo {
     card.erase(p);
     return true;
   }
-  bool record(const std::string& p, const std::string& v) override {
+  bool record(const std::string& line) override {
+    const std::string p = line.substr(74);  // after the revision and the stamp
     CHECK(next.empty() || next.rbegin()->first < p);
-    next[p] = v;
+    next[p] = line.substr(0, 73);
     return true;
   }
   bool proceed(size_t done, size_t total) override {
@@ -2009,6 +2032,23 @@ static void testChaletSync() {
     CHECK(s.server.size() == 3 && s.server["zettel/1b-new.mg"] == "three" && s.card[day] == "one");
     r = s.run();
     CHECK(r.finished && r.downloaded + r.uploaded + r.conflicts + r.removed == 0);
+    // Only what changed is read again; without a clock, or a stamp in the record
+    // (one made before there were any), everything is.
+    s.reads = 0;
+    s.run();
+    CHECK(s.reads == 1);  // the blank day, which has no record
+    s.card[zed] = "TWO";
+    s.reads = 0;
+    CHECK(s.run().uploaded == 1 && s.reads == 2 && s.server[zed] == "TWO");
+    for (auto& [p, v] : s.base) v = v.substr(0, 64);
+    s.reads = 0;
+    CHECK(s.run().finished && s.reads == 4);
+    s.clockSet = false;
+    s.reads = 0;
+    s.card[zed] = "two";
+    CHECK(s.run().uploaded == 1 && s.reads == 4 && s.server[zed] == "two");
+    s.clockSet = true;
+    s.run();
     // Changed in both places: the chalet's text takes the name, the card's is kept.
     s.server[day] = "laptop";
     s.card[day] = "device";
@@ -2054,6 +2094,7 @@ static void testChaletSync() {
       const auto serverBefore = s.server;
       const auto baseBefore = s.base;
       s.steps = 0;
+      s.clockSet = rnd(6) != 0;
       s.failAt = rnd(2) ? static_cast<int>(rnd(4)) : -1;
       const SyncSummary r = s.run();
       auto kept = [&](const std::string& text) {
@@ -2066,11 +2107,11 @@ static void testChaletSync() {
       };
       for (const auto& [p, t] : cardBefore) {
         const auto old = baseBefore.find(p);
-        if (old == baseBefore.end() || old->second != PretendSync::rev(t)) CHECK(kept(t));
+        if (old == baseBefore.end() || old->second.substr(0, 64) != PretendSync::rev(t)) CHECK(kept(t));
       }
       for (const auto& [p, t] : serverBefore) {
         const auto old = baseBefore.find(p);
-        if (old == baseBefore.end() || old->second != PretendSync::rev(t)) CHECK(kept(t));
+        if (old == baseBefore.end() || old->second.substr(0, 64) != PretendSync::rev(t)) CHECK(kept(t));
       }
       if (r.finished) CHECK(s.card == s.server);
     }

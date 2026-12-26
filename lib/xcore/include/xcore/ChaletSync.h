@@ -6,6 +6,10 @@
 // A text is known by its revision, the SHA-256 of its bytes in hex. "" stands
 // for no note; a note with nothing but blanks in it counts as none, so one that
 // was opened and left empty is never sent.
+//
+// Reading every note to learn its revision is most of the work of a sync. The
+// record of the last one also has each file's stamp, a number made from its size
+// and time of change: while that is the same, so is the text. 0 is no stamp.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -28,23 +32,24 @@ enum class SyncStep {
 struct SyncIo {
   virtual ~SyncIo() = default;
   // The server's list and the record of the last sync, a line at a time from the
-  // start: "<revision> <path>", in byte order of the path. The server's ends
-  // with "end <count>". False at the end.
+  // start: "<revision> <path>", in byte order of the path; the record's lines may
+  // have a stamp of 8 hex digits between. The server's list ends with
+  // "end <count>". False at the end.
   virtual void rewind() = 0;
   virtual bool remoteLine(std::string& line) = 0;
   virtual bool baseLine(std::string& line) = 0;
-  // Notes on the card, any order; folders and page sizes are the caller's business.
-  virtual bool nextLocal(std::string& path) = 0;
+  // Every note on the card once, in any order, with its stamp.
+  virtual bool nextLocal(std::string& path, uint32_t& stamp) = 0;
   virtual bool localRevision(const std::string& path, std::string& revision) = 0;  // false: unreadable
 
   // Puts the server's text in place of the card's, whole or not at all.
-  virtual SyncStep download(const std::string& path, std::string& revision) = 0;
+  virtual SyncStep download(const std::string& path, std::string& revision, uint32_t& stamp) = 0;
   // Saves the card's text over `expected` ("" for a new note), and only over it.
   virtual SyncStep upload(const std::string& path, const std::string& expected) = 0;
   // Moves the card's copy out of the synced folders, keeping its text.
   virtual bool setAside(const std::string& path, bool conflict) = 0;
   // Adds a line to the record of this sync; called in byte order of the path.
-  virtual bool record(const std::string& path, const std::string& revision) = 0;
+  virtual bool record(const std::string& line) = 0;
   // Called before each note; false stops the sync.
   virtual bool proceed(size_t done, size_t total) = 0;
 };

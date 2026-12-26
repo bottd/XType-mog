@@ -18,7 +18,6 @@ namespace {
 constexpr const char* kListPath = "/XType/chalet-list.tmp";
 constexpr const char* kBasePath = "/XType/chalet-sync.txt";
 constexpr const char* kNextPath = "/XType/chalet-sync.txt.tmp";
-constexpr size_t kPage = 40;
 constexpr size_t kMaxLine = 400;
 
 std::string hex(const unsigned char* bytes, size_t n) {
@@ -54,6 +53,17 @@ bool fileRevision(const std::string& path, std::string& revision) {
   if (n < 0) return false;
   if (!blank) revision = hex(digest, sizeof(digest));
   return true;
+}
+
+// A number that changes when a file does, from its size and time of change; 0 if
+// it was written while the time was not known, when all files get the same one.
+uint32_t stampOf(FsFile& f) {
+  uint16_t date = 0;
+  uint16_t time = 0;
+  if (!f.getModifyDateTime(&date, &time) || FS_YEAR(date) < 2024) return 0;
+  const uint32_t parts[] = {date, time, static_cast<uint32_t>(f.fileSize())};
+  const uint32_t stamp = xcore::crc32Update(0, parts, sizeof(parts));
+  return stamp != 0 ? stamp : 1;
 }
 
 // A text file read a line at a time.
@@ -152,24 +162,30 @@ class DeviceIo : public xcore::SyncIo {
   bool remoteLine(std::string& line) override { return remote_.next(line); }
   bool baseLine(std::string& line) override { return base_.next(line); }
 
-  bool nextLocal(std::string& path) override {
+  // Straight through the folders: finding a file by its name in a large one is slow.
+  bool nextLocal(std::string& path, uint32_t& stamp) override {
     for (;;) {
-      if (at_ < page_.size()) {
-        path = page_[at_++];
-        if (path.back() != '/') return true;
-        folders_.push_back(path);
-        continue;
-      }
-      if (page_.size() == kPage) {
-        const std::string after = page_.back();
-        page_ = storage::listFolder(folder_, after, kPage);
-      } else {
+      if (!dir_) {
         if (folders_.empty()) return false;
         folder_ = folders_.back();
         folders_.pop_back();
-        page_ = storage::listFolder(folder_, "", kPage);
+        dir_ = SdMan.open((std::string(storage::kNotesDir) + "/" + folder_.substr(0, folder_.size() - 1)).c_str());
+        if (!dir_) continue;
       }
-      at_ = 0;
+      FsFile f;
+      if (!f.openNext(&dir_, O_RDONLY)) {
+        dir_.close();
+        continue;
+      }
+      char name[256];
+      const size_t len = f.getName(name, sizeof(name));
+      const bool isDir = f.isDirectory();
+      stamp = isDir ? 0 : stampOf(f);
+      f.close();
+      if (len == 0 || name[0] == '.') continue;
+      path = folder_ + name;
+      if (!isDir) return true;
+      folders_.push_back(path + "/");
     }
   }
 
@@ -182,7 +198,7 @@ class DeviceIo : public xcore::SyncIo {
     return true;
   }
 
-  xcore::SyncStep download(const std::string& path, std::string& revision) override {
+  xcore::SyncStep download(const std::string& path, std::string& revision, uint32_t& stamp) override {
     const std::string file = storage::notePath(path);
     const std::string tmp = file + ".tmp";
     if (!storage::makeFolders(path)) return stopForCard();
@@ -199,6 +215,9 @@ class DeviceIo : public xcore::SyncIo {
       SdMan.remove(tmp.c_str());
       return stopForCard();
     }
+    f = SdMan.open(file.c_str(), O_RDONLY);
+    stamp = f ? stampOf(f) : 0;
+    f.close();
     return xcore::SyncStep::Ok;
   }
 
@@ -228,9 +247,8 @@ class DeviceIo : public xcore::SyncIo {
     return false;
   }
 
-  bool record(const std::string& path, const std::string& revision) override {
-    const std::string line = revision + " " + path + "\n";
-    return next_.write(line.data(), line.size()) == line.size();
+  bool record(const std::string& line) override {
+    return next_.write(line.data(), line.size()) == line.size() && next_.write("\n", 1) == 1;
   }
 
   bool proceed(size_t done, size_t total) override {
@@ -290,8 +308,7 @@ class DeviceIo : public xcore::SyncIo {
   FsFile next_;
   std::vector<std::string> folders_;
   std::string folder_;
-  std::vector<std::string> page_;
-  size_t at_ = 0;
+  FsFile dir_;
   std::string local_;  // the revision last asked for
   uint32_t shownMs_ = 0;
 };
@@ -359,9 +376,11 @@ Result sync(Ui& ui, const std::vector<std::string>& recent) {
   }
   res.message = text;
   res.ok = sum.finished && recorded;
+  res.conflicts = sum.conflicts;
   const uint32_t now = storage::now();
   if (!res.ok || now == 0) return res;
   storage::setChaletSyncedAt(now);
+  if (sum.later == 0) storage::setChaletPending(false);
   std::vector<storage::SyncRecord> records;
   for (const std::string& name : recent) {
     if (!xcore::isChaletName(name) || !storage::noteExists(name)) continue;

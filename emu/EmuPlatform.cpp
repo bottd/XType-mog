@@ -1260,6 +1260,8 @@ bool createNote(const std::string& name, bool asMarkdown) {
   return true;
 }
 
+bool chaletPending() { return false; }
+void setChaletPending(bool) {}
 bool hasMarkdownNotes() { return false; }
 int convertMarkdownNotes(xcore::TextBuffer&) { return 0; }
 
@@ -1525,7 +1527,7 @@ bool configured() { return true; }
 std::string setUp(const std::string&, const std::string&) { return {}; }
 void forget() {}
 uint32_t lastSyncedAt() { return 0; }
-Result sync(Ui&, const std::vector<std::string>&) { return {true, {}, "The emulator has no chalet to sync with."}; }
+Result sync(Ui&, const std::vector<std::string>&) { return {true, 0, {}, "The emulator has no chalet to sync with."}; }
 
 }  // namespace chalet
 

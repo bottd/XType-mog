@@ -187,6 +187,9 @@ ChaletLogin loadChaletLogin();
 bool saveChaletLogin(const ChaletLogin& login);  // an empty one erases it
 uint32_t chaletSyncedAt();  // 0: never
 void setChaletSyncedAt(uint32_t when);
+// Whether something was written since the last sync that got everything across.
+bool chaletPending();
+void setChaletPending(bool pending);
 
 // The device's own Wi-Fi network, for sharing files with a computer that joins
 // it: a name that tells one device from another ("XType-3F2A"), and a password
