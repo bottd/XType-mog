@@ -58,9 +58,12 @@ struct Response {
 // store. `bearer` (may be empty) is sent as an Authorization header.
 Response request(const char* method, const String& url, const String& bearer, const char* contentType,
                  const String& body);
-// Same, with the body streamed from an open file (`size` bytes from its current position).
+// GET with the answer's body written to an open, empty file instead of memory.
+// ok() only if all of it arrived.
+Response download(const String& url, const String& bearer, FsFile& file);
+// As request, with the body streamed from an open file (`size` bytes from its current position).
 Response upload(const char* method, const String& url, const String& bearer, const char* contentType, FsFile& file,
-                size_t size);
+                size_t size, const char* ifMatch = nullptr);
 // Drops the kept-alive connection.
 void closeConnections();
 

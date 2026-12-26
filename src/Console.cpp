@@ -1,5 +1,6 @@
 #include "Console.h"
 
+#include "Chalet.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <BleKeyboardHost.h>
@@ -106,14 +107,19 @@ constexpr NamedKey kKeys[] = {
     {"light", Key::BtnLight, 0, false, false},
 };
 
-void cmdConfig(char* args) {
-  char* id = strtok(args, " ");
-  char* secret = strtok(nullptr, " ");
-  if (!id || !secret || strtok(nullptr, " ")) {
-    Serial.println("ERR usage: xt config <client_id> <client_secret>");
+void cmdChalet(char* args) {
+  char* url = strtok(args, " ");
+  char* token = strtok(nullptr, " ");
+  if (!url || !token || strtok(nullptr, " ")) {
+    Serial.println("ERR usage: xt chalet <https address> <token>");
     return;
   }
-  Serial.println(storage::setGoogleClient(id, secret) ? "OK config saved" : "ERR could not write /XType/config.json");
+  const std::string wrong = chalet::setUp(url, token);
+  if (wrong.empty()) {
+    Serial.println("OK chalet sync set up");
+  } else {
+    Serial.printf("ERR %s\n", wrong.c_str());
+  }
 }
 
 void cmdInfo() {
@@ -192,8 +198,8 @@ void cmdScreen() {
 void run(char* line) {
   if (strncmp(line, "xt ", 3) != 0) return;  // not for us (boot noise, stray input)
   char* cmd = line + 3;
-  if (strncmp(cmd, "config ", 7) == 0) {
-    cmdConfig(cmd + 7);
+  if (strncmp(cmd, "chalet ", 7) == 0) {
+    cmdChalet(cmd + 7);
   } else if (strcmp(cmd, "info") == 0) {
     cmdInfo();
   } else if (strncmp(cmd, "type ", 5) == 0) {

@@ -8,11 +8,13 @@
 #include <cstring>
 #include <ctime>
 #include <random>
+#include <map>
 #include <string>
 #include <vector>
 
 #include "BlePairingReason.h"
 #include "xcore/Canvas.h"
+#include "xcore/ChaletSync.h"
 #include "xcore/DrivePlan.h"
 #include "xcore/Editor.h"
 #include "xcore/FileShare.h"
@@ -1880,6 +1882,168 @@ static void testMogTypedLiterally() {
       "# H\n- a\n-- b\n. one\n> q\n---\n**b** __i__ ``code`` ~~s~~ \\**not bold\\**\n#| A || B ||\n[[#: 2 X]]((2))\n";
   for (const char c : text) CHECK(ed.type(&c, 1));
   CHECK(contents(buf) == text);
+}
+
+// A pretend chalet and card: a text's revision is its number, padded to 64 digits.
+struct PretendSync : SyncIo {
+  std::map<std::string, std::string> server, card, aside, base, next;  // path -> text ("" never stored)
+  std::vector<std::string> remoteLines, baseLines, localNames;
+  size_t r = 0, b = 0, l = 0;
+  int failAt = -1, steps = 0;  // the step that finds the network gone
+  int asides = 0;
+  bool cutList = false;
+
+  static std::string rev(const std::string& text) {
+    if (text.empty()) return {};
+    char out[80];
+    std::snprintf(out, sizeof(out), "%08x", static_cast<unsigned>(crc32Update(0, text.data(), text.size())));
+    return std::string(56, '0') + out;
+  }
+  SyncSummary run() {
+    remoteLines.clear();
+    baseLines.clear();
+    localNames.clear();
+    next.clear();
+    for (const auto& [p, t] : server) remoteLines.push_back(rev(t) + " " + p);
+    if (!cutList) remoteLines.push_back("end " + std::to_string(server.size()));
+    for (const auto& [p, v] : base) baseLines.push_back(v + " " + p);
+    for (const auto& [p, t] : card) localNames.push_back(p);
+    l = 0;
+    const SyncSummary s = syncNotes(*this);
+    if (s.listComplete && s.recorded) base = next;
+    return s;
+  }
+  void rewind() override { r = b = 0; }
+  bool remoteLine(std::string& o) override { return r < remoteLines.size() ? (o = remoteLines[r++], true) : false; }
+  bool baseLine(std::string& o) override { return b < baseLines.size() ? (o = baseLines[b++], true) : false; }
+  bool nextLocal(std::string& o) override { return l < localNames.size() ? (o = localNames[l++], true) : false; }
+  bool localRevision(const std::string& p, std::string& o) override {
+    o = card.count(p) ? rev(card[p]) : "";
+    return true;
+  }
+  bool down() { return failAt >= 0 && steps++ >= failAt; }
+  SyncStep download(const std::string& p, std::string& o) override {
+    if (down()) return SyncStep::Stop;
+    if (!server.count(p)) return SyncStep::Later;
+    card[p] = server[p];
+    o = rev(card[p]);
+    return SyncStep::Ok;
+  }
+  SyncStep upload(const std::string& p, const std::string& expected) override {
+    if (down()) return SyncStep::Stop;
+    CHECK(!card[p].empty());
+    if ((server.count(p) ? rev(server[p]) : "") != expected) return SyncStep::Later;
+    server[p] = card[p];
+    return SyncStep::Ok;
+  }
+  bool setAside(const std::string& p, bool) override {
+    aside[p + std::to_string(asides++)] = card[p];
+    card.erase(p);
+    return true;
+  }
+  bool record(const std::string& p, const std::string& v) override {
+    CHECK(next.empty() || next.rbegin()->first < p);
+    next[p] = v;
+    return true;
+  }
+  bool proceed(size_t done, size_t total) override {
+    (void)done;
+    (void)total;
+    return true;
+  }
+};
+
+static void testChaletSync() {
+  CHECK(isChaletName("journals/2026/12/26.mg") && isChaletName("zettel/12a1,Gen,1-multiple.mg"));
+  for (const char* bad : {"journals/2026/02/30.mg", "journals/2026/1/01.mg", "journals/a.mg", "index.mg", "zettel/x-y.mg",
+                          "zettel/1a.mg", "zettel/1a-.mg", "zettel/a/1-b.mg", "zettel/../1-b.mg", "zettel/1-a:b.mg",
+                          "conflicts/1-b.mg", "/journals/2026/12/26.mg", "zettel/1-b.md", "", "journals/"}) {
+    CHECK(!isChaletName(bad));
+  }
+  CHECK(syncAction("", "", "") == SyncAction::None && syncAction("a", "", "a") == SyncAction::InSync);
+  CHECK(syncAction("", "", "a") == SyncAction::Download && syncAction("", "a", "a") == SyncAction::Download);
+  CHECK(syncAction("a", "a", "b") == SyncAction::Download && syncAction("b", "a", "a") == SyncAction::Upload);
+  CHECK(syncAction("a", "", "") == SyncAction::Upload && syncAction("b", "a", "") == SyncAction::Upload);
+  CHECK(syncAction("a", "a", "") == SyncAction::Remove);
+  CHECK(syncAction("b", "a", "c") == SyncAction::Conflict && syncAction("b", "", "c") == SyncAction::Conflict);
+
+  const std::string day = "journals/2026/12/26.mg";
+  const std::string zed = "zettel/1a-plato.mg";
+  {
+    PretendSync s;
+    s.server = {{day, "one"}, {zed, "two"}};
+    s.card = {{"zettel/1b-new.mg", "three"}, {"zettel/notes.mg", "not synced"}, {"journals/2026/12/27.mg", ""}};
+    SyncSummary r = s.run();
+    CHECK(r.finished && r.downloaded == 2 && r.uploaded == 1 && r.later == 0);
+    CHECK(s.server.size() == 3 && s.server["zettel/1b-new.mg"] == "three" && s.card[day] == "one");
+    r = s.run();
+    CHECK(r.finished && r.downloaded + r.uploaded + r.conflicts + r.removed == 0);
+    // Changed in both places: the chalet's text takes the name, the card's is kept.
+    s.server[day] = "laptop";
+    s.card[day] = "device";
+    s.server.erase(zed);
+    r = s.run();
+    CHECK(r.conflicts == 1 && r.removed == 1 && s.card[day] == "laptop" && s.server[day] == "laptop");
+    CHECK(s.aside.size() == 2 && s.aside[day + "0"] == "device" && s.aside[zed + "1"] == "two");
+    // Emptied or deleted here: it comes back.
+    s.card[day] = "";
+    CHECK(s.run().downloaded == 1 && s.card[day] == "laptop");
+    // A list cut short does nothing at all.
+    s.cutList = true;
+    s.server.clear();
+    const auto before = s.card;
+    r = s.run();
+    CHECK(!r.listComplete && s.card == before && s.base.size() == 2);
+  }
+  // Random edits on both sides, with the network failing at random: no text that
+  // was ever written may vanish unless the side that wrote it replaced it itself,
+  // and once a sync finishes undisturbed both sides agree.
+  for (uint32_t seed = 1; seed <= 400; ++seed) {
+    uint32_t x = seed * 2654435761u;
+    auto rnd = [&](uint32_t n) {
+      x = x * 1664525u + 1013904223u;
+      return (x >> 12) % n;
+    };
+    PretendSync s;
+    int serial = 0;
+    for (int round = 0; round < 12; ++round) {
+      for (int k = 0; k < 4; ++k) {
+        const std::string path = "zettel/" + std::to_string(rnd(6)) + "-n.mg";
+        const std::string text = "t" + std::to_string(++serial);
+        const uint32_t what = rnd(8);
+        if (what < 4) {
+          s.card[path] = text;
+        } else if (what < 7) {
+          s.server[path] = text;
+        } else {
+          s.server.erase(path);
+        }
+      }
+      const auto cardBefore = s.card;
+      const auto serverBefore = s.server;
+      const auto baseBefore = s.base;
+      s.steps = 0;
+      s.failAt = rnd(2) ? static_cast<int>(rnd(4)) : -1;
+      const SyncSummary r = s.run();
+      auto kept = [&](const std::string& text) {
+        for (const auto* m : {&s.card, &s.server, &s.aside}) {
+          for (const auto& [p, t] : *m) {
+            if (t == text) return true;
+          }
+        }
+        return false;
+      };
+      for (const auto& [p, t] : cardBefore) {
+        const auto old = baseBefore.find(p);
+        if (old == baseBefore.end() || old->second != PretendSync::rev(t)) CHECK(kept(t));
+      }
+      for (const auto& [p, t] : serverBefore) {
+        const auto old = baseBefore.find(p);
+        if (old == baseBefore.end() || old->second != PretendSync::rev(t)) CHECK(kept(t));
+      }
+      if (r.finished) CHECK(s.card == s.server);
+    }
+  }
 }
 
 static void testUtil() {
@@ -5085,6 +5249,7 @@ int main() {
   testKeyLayouts();
   testUtil();
   testMogTypedLiterally();
+  testChaletSync();
   testDrivePlanner();
   testFileShare();
   testShareCards();

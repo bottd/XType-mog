@@ -1474,6 +1474,7 @@ void App::resumeNote() {
   if (suspendedName_.empty()) return;
   const std::string name = suspendedName_;
   suspendedName_.clear();
+  if (!storage::noteExists(name)) return;  // deleted from a browser, or gone from the chalet
   openNote(name, suspendedCursor_);
 }
 
@@ -3059,7 +3060,7 @@ bool App::noteSettingsText() {
     std::vector<Action> actions;
     menu.add("Jump / Search", ">");
     actions.push_back(Jump);
-    menu.add("Save / Sync", drive::signedIn() ? "" : "Not signed in");
+    menu.add("Save / Sync", chalet::configured() ? "" : "Not set up");
     actions.push_back(Sync);
     menu.add("Rename");
     actions.push_back(Rename);
@@ -3290,7 +3291,6 @@ void App::renameNote() {
       message("Could not rename", "The SD card refused the new name. The note keeps its old name.");
       return;
     }
-    drive::noteRenamed(from, to);
     noteName_ = to;
     settings_.lastNote = to;
     for (std::string& r : settings_.recent) {
@@ -3305,16 +3305,13 @@ bool App::deleteNote() {
   const std::string name = noteName_;
   if (name.empty()) return false;
   const std::string body =
-      noteIsMog_ ? "Delete \"" + name + "\" from this device?" :
-      "Delete \"" + name +
-      "\"?\n\nIf you've already synced / saved the note to Google Drive, deleting it here only deletes it from "
-      "the device, not in Google Drive.";
+"Delete \"" + name + "\" from this device?" +
+      (noteIsMog_ ? "\n\nIf the chalet has it, the next sync brings it back. Delete it there to be rid of it." : "");
   if (!confirmAction("Are you sure?", "Yes, delete it", nullptr, body)) return false;
   if (!storage::deleteNote(name)) {
     message("Could not delete", "The note could not be removed from the SD card.");
     return false;
   }
-  drive::noteDeleted(name);
   settings_.recent.erase(std::remove(settings_.recent.begin(), settings_.recent.end(), name),
                          settings_.recent.end());
   if (settings_.lastNote == name) {
@@ -3943,73 +3940,45 @@ void App::wifiSetup() {
 
 // --- Sync ------------------------------------------------------------------------------
 
-void App::status(const char* line) { progress("Google Drive", line); }
+void App::status(const char* line) { progress("Chalet", line); }
 
 bool App::cancelled() { return backPressed(); }
 
-void App::showSignIn(const char* url, const char* userCode) {
-  // Version 6 at low error correction holds 134 bytes, enough for any verification URL.
-  constexpr uint8_t kVersion = 6;
-  static uint8_t modules[211];  // qrcode_getBufferSize(6) = 211
-  static QRCode qr;
-  xcore::Canvas& c = hw::canvas();
-  c.clear();
-  drawStatus("XType");
-  if (strlen(url) <= 134 && qrcode_getBufferSize(kVersion) <= sizeof(modules) &&
-      qrcode_initText(&qr, modules, kVersion, ECC_LOW, url) == 0) {
-    char body[200];
-    snprintf(body, sizeof(body), "Scan this with your phone (or open %s), sign in to Google, and enter this code:",
-             url + (strncmp(url, "https://", 8) == 0 ? 8 : 0));
-    ui::drawQr(c, "Sign in to Google", body, userCode, qr.size,
-               [](void* ctx, int x, int y) {
-                 return qrcode_getModule(static_cast<QRCode*>(ctx), static_cast<uint8_t>(x), static_cast<uint8_t>(y));
-               },
-               &qr);
-  } else {
-    char body[240];
-    snprintf(body, sizeof(body), "On your phone, open\n%s\nsign in to Google, and enter this code:\n\n%s", url, userCode);
-    ui::drawMessage(c, "Sign in to Google", body);
-  }
-  ui::drawHintBar(c, "Waiting for approval...   Back: cancel");
-  hw::show(hw::Refresh::Clean);
-  hw::parkPanel();  // the wait for approval that follows does not run idle()
-}
-
-// Sync / Save, from the home screen: sync now, or disconnect from Google Drive
-// so that the next sync can sign in to a different Google account.
+// Sync / Save, from the home screen: sync now, or forget the chalet.
 void App::syncMenu() {
   enum class SyncAction { SyncNow, Disconnect, ShareHotspot, ShareNetwork };
   int selected = 0;
   bool focusBack = false;
   const std::string hotspotName = storage::hotspot().name;
   for (;;) {
-    const bool signedIn = drive::signedIn();
+    const bool signedIn = chalet::configured();
     const std::vector<storage::WifiCredential> savedWifi = storage::loadWifi();
     ui::Menu menu;
     menu.title = "Sync / Save";
     std::vector<SyncAction> actions;
     std::string syncDetail;
     if (signedIn) {
-      const uint32_t lastSync = drive::lastSyncedAt();
+      const uint32_t lastSync = chalet::lastSyncedAt();
       if (lastSync != 0) {
         const std::string when = storage::formatWhen(lastSync, true);
         if (!when.empty()) syncDetail = "Last synced: " + when;
       }
       if (syncDetail.empty()) syncDetail = "Not yet synced";
     } else {
-      syncDetail = "Sign in to connect Google Drive";
+      syncDetail = "The chalet is not set up";
     }
     syncDetail += "\nWi-Fi: ";
     syncDetail += savedWifi.empty() ? "Not set up" : savedWifi.front().ssid;
     menu.add("Sync now", {}, false, syncDetail);
     menu.items.back().syncCard = true;
+    menu.items.back().cardIcon = ui::CardIcon::HomeWifi;
     actions.push_back(SyncAction::SyncNow);
     if (signedIn) {
-      menu.add("Disconnect Google Drive");
+      menu.add("Forget the chalet");
       menu.items.back().stippleSelect = true;
       actions.push_back(SyncAction::Disconnect);
     }
-    // Without Google: the notes (and the card's books) in a computer's
+    // Without the chalet: the notes (and the card's books) in a computer's
     // browser. A card each, like the one above: which Wi-Fi network it is, and
     // who joins it.
     menu.add("Share by hotspot", {}, false, "Wi-Fi: " + hotspotName + "\nYour computer joins it");
@@ -4026,27 +3995,22 @@ void App::syncMenu() {
     menu.backFocused = focusBack;
     focusBack = false;
     const int i = runMenu(menu, "Select",
-                          signedIn ? "Disconnect to sync with a different Google account."
-                                   : "Sync now asks you to sign in to Google.");
+                          nullptr);
     if (i < 0) return;
     selected = i;
     if (actions[static_cast<size_t>(i)] == SyncAction::Disconnect) {
       ui::Menu confirm;
-      confirm.title = "Disconnect Google Drive?";
+      confirm.title = "Forget the chalet?";
       confirm.add("Cancel");
-      confirm.add("Disconnect");
-      if (runMenu(confirm, "Select", "Notes already in Drive stay there.") != 1) continue;
-      drive::signOut();
+      confirm.add("Forget");
+      if (runMenu(confirm, "Select", "This erases the sync token.") != 1) continue;
+      chalet::forget();
       selected = 0;
-      message("Google Drive disconnected",
-              "The next sync asks you to sign in, and you can choose a different Google account then. Every note is "
-              "uploaded to that account. The files already in the old account's Drive stay where they are.");
     } else if (actions[static_cast<size_t>(i)] == SyncAction::ShareHotspot) {
       shareFiles(true);
     } else if (actions[static_cast<size_t>(i)] == SyncAction::ShareNetwork) {
       shareFiles(false);
     } else {
-      // Not connected: the sync itself shows the sign-in screen.
       if (syncNow()) focusBack = true;
     }
   }
@@ -4054,10 +4018,9 @@ void App::syncMenu() {
 
 bool App::syncNow() {
   hw::setPowerSaving(false);
-  if (!drive::configured()) {
-    message("Google Drive is not set up", "Create a Google OAuth client (type \"TVs and Limited Input devices\") and "
-                                          "put its ID and secret in /XType/config.json on the SD card. The setup "
-                                          "guide in the XType folder on your computer has the steps.");
+  if (!chalet::configured()) {
+    message("The chalet is not set up", "Connect the device to a computer by USB and send it the sync address and token. "
+                                        "The README has the command.");
     return false;
   }
   const std::vector<storage::WifiCredential> saved = storage::loadWifi();
@@ -4093,13 +4056,13 @@ bool App::syncNow() {
   if (!wasFailed && saveFailed_) progress("Connecting...", firstStep);
   if (restartBt || keyboard::running()) {
     for (int tries = 0; tries < 50 && !keyboard::end(); ++tries) delay(100);
-    progress("Google Drive", "Looking for your Wi-Fi network...");
+    progress("Chalet", "Looking for your Wi-Fi network...");
   }
   logHeap("sync: BLE off");
 
   std::string failureTitle;
   std::string failure;
-  if (!(restartBt || keyboard::running())) progress("Google Drive", "Looking for your Wi-Fi network...");
+  if (!(restartBt || keyboard::running())) progress("Chalet", "Looking for your Wi-Fi network...");
   const std::vector<net::Network> visible = net::scan();
   const storage::WifiCredential* use = nullptr;
   for (const auto& cred : saved) {
@@ -4119,7 +4082,7 @@ bool App::syncNow() {
   } else {
     char body[160];
     snprintf(body, sizeof(body), "Connecting to \"%s\"...", use->ssid.c_str());
-    progress("Google Drive", body);
+    progress("Chalet", body);
     const net::ConnectResult r = net::connect(use->ssid, use->password, kWifiTimeoutMs, backPressed);
     switch (r) {
       case net::ConnectResult::Connected:
@@ -4149,17 +4112,17 @@ bool App::syncNow() {
   }
   logHeap("sync: Wi-Fi up");
 
-  drive::Result result;
+  chalet::Result result;
   if (failure.empty()) {
     bool haveTime = false;
     bool cancelled = false;
     for (int attempt = 1; attempt <= 3; ++attempt) {
       if (attempt == 1) {
-        progress("Google Drive", "Starting the handshake...");
+        progress("Chalet", "Starting the handshake...");
       } else {
         char body[64];
         snprintf(body, sizeof(body), "Starting the handshake... (attempt %d of 3)", attempt);
-        progress("Google Drive", body);
+        progress("Chalet", body);
       }
       bool freshTime = false;
       haveTime = net::syncClock(storage::timezone().c_str(), storage::clockValid(), 15000, backPressed, &freshTime,
@@ -4187,7 +4150,7 @@ bool App::syncNow() {
                   "(clear any login screen on your phone), or switch to a phone hotspot under Wi-Fi.";
       }
     } else if (haveTime) {
-      result = drive::sync(*this, use->ssid.c_str());
+      result = chalet::sync(*this);
       logHeap("sync: done");
       Serial.printf("[stack] loop task minimum free during sync: %u bytes\n",
                     static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
@@ -4202,11 +4165,11 @@ bool App::syncNow() {
   if (outOfRange) {
     return offerWifi("No saved network in range", "Turn on your hotspot, or add this network.") ? syncNow() : false;
   }
-  const char* title = "Google Drive";
+  const char* title = "Chalet";
   if (failure.empty()) {
-    title = result.ok ? "Backup complete" : (result.title.empty() ? "Google Drive" : result.title.c_str());
+    title = result.ok ? "Synced" : (result.title.empty() ? "Chalet" : result.title.c_str());
   } else {
-    title = failureTitle.empty() ? "Google Drive" : failureTitle.c_str();
+    title = failureTitle.empty() ? "Chalet" : failureTitle.c_str();
   }
   message(title, failure.empty() ? result.message.c_str() : failure.c_str());
   return failure.empty() && result.ok;
@@ -4382,8 +4345,6 @@ void App::shareFiles(bool hotspot) {
 
   bleDisconnectedSinceMs_ = 0;
   if (restartBt && !keyboard::begin(prevKbAddr.c_str())) Serial.println("[bt] Bluetooth failed to restart");
-  // The note that was open may have been deleted from the browser.
-  if (!suspendedName_.empty() && !storage::noteExists(suspendedName_)) suspendedName_.clear();
   resumeNote();
   lastInputMs_ = millis();
   if (!failure.empty()) {

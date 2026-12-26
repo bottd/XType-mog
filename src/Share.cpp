@@ -10,7 +10,6 @@
 #include <WebServer.h>
 #include <WiFi.h>
 
-#include "Drive.h"
 #include "Net.h"
 #include "Storage.h"
 #include "xcore/FileShare.h"
@@ -212,7 +211,6 @@ void handleDelete() {
     // the menus forget it, and so do the sync records.
     const std::string note = xs::noteBaseName(xs::nameOf(path));
     ok = storage::deleteNote(note);
-    if (ok) drive::noteDeleted(note);
   } else {
     ok = SdMan.remove(path.c_str());
   }
@@ -276,7 +274,6 @@ void handleMove() {
       } else {
         ok = storage::renameNote(was, now);
       }
-      if (ok) drive::noteRenamed(was, now);
     } else {
       ok = renameOnCard(from, dest, capitals);
     }

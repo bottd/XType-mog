@@ -8,9 +8,17 @@
 >   plain text and saved as the bytes typed; there is no Markdown conversion.
 > - The home screen has **Today** and **New zettel** in place of New note, and
 >   **All notes** browses the folders.
-> - Mog notes are not synced yet: Google Drive sync skips them.
+> - **Sync** goes both ways with the chalet, over chalet-ui's device route, in place
+>   of Google Drive. Only journal days and zettels sync. A note changed in both
+>   places takes the chalet's text, and the device's is kept under `conflicts`.
+>   Deleting on the device does not delete in the chalet; a note gone from the
+>   chalet moves to `removed`.
 >
-> The rest of this README is upstream's, and describes the parts not changed.
+> Set sync up once over USB (needs `pyserial`); the token is kept in the chip, not on
+> the card: `tools/x4.py chalet https://chalet-sync.drake.bot`
+>
+> The rest of this README is upstream's. What it says of Google Drive and Markdown
+> does not apply here.
 
 A bare-bones, distraction-free writing firmware for the **Xteink X3**
 (ESP32-C3, 792×528), **Xteink X4 v1 (USB-C)** (ESP32-C3, 800×480), **Xteink X4 v2

@@ -4,8 +4,7 @@
   tools/x4.py log [seconds]            print serial output
   tools/x4.py cmd "xt info" [seconds]  send one command and print the reply
   tools/x4.py screen out.png           save what the device has drawn as a PNG
-  tools/x4.py config [path]            send the Google client id/secret from a
-                                       config.json (default sdcard/XType/config.json)
+  tools/x4.py chalet <https address>   set up sync with the chalet; asks for the token
   tools/x4.py run STEP...              several steps over one connection; a step is
                                        "wait <seconds>", "screen <file.png>" or a console line
 
@@ -13,7 +12,7 @@ Run with the project's Python: .tools/venv/bin/python tools/x4.py ...
 """
 import base64
 import glob
-import json
+import getpass
 import sys
 import time
 from pathlib import Path
@@ -106,18 +105,18 @@ def cmd_screen(args):
         take_screen(s, args[0] if args else "screen.png")
 
 
-def cmd_config(args):
-    path = Path(args[0]) if args else ROOT / "sdcard" / "XType" / "config.json"
-    cfg = json.loads(path.read_text())
-    line = f"xt config {cfg['google_client_id']} {cfg['google_client_secret']}\n"
+def cmd_chalet(args):
+    if len(args) != 1:
+        sys.exit("usage: tools/x4.py chalet <https address>")
+    token = getpass.getpass("Sync token: ").strip()  # not an argument: those end up in shell history
     with open_port() as s:
         s.reset_input_buffer()
-        s.write(line.encode())
+        s.write(f"xt chalet {args[0]} {token}\n".encode())
         print(read_for(s, 3).decode(errors="replace").strip())
 
 
 def main():
-    commands = {"log": cmd_log, "cmd": cmd_cmd, "screen": cmd_screen, "config": cmd_config, "run": cmd_run}
+    commands = {"log": cmd_log, "cmd": cmd_cmd, "screen": cmd_screen, "chalet": cmd_chalet, "run": cmd_run}
     if len(sys.argv) < 2 or sys.argv[1] not in commands:
         sys.exit(__doc__)
     commands[sys.argv[1]](sys.argv[2:])

@@ -22,7 +22,6 @@ namespace storage {
 inline constexpr const char* kRootDir = "/XType";
 inline constexpr const char* kNotesDir = "/XType/notes";
 inline constexpr const char* kConfigPath = "/XType/config.json";
-inline constexpr const char* kSyncPath = "/XType/sync.json";
 
 // Creates the folders if needed. False if the card cannot be written.
 bool begin();
@@ -61,6 +60,8 @@ bool saveNote(const std::string& name, const xcore::TextBuffer& buf);
 // Creates a new empty note explicitly in Markdown (.md) or Rich Text (.rtf),
 // independent of the global default setting.
 bool createNote(const std::string& name, bool asMarkdown);
+// Makes the folders a Mog note's name goes through.
+bool makeFolders(const std::string& name);
 // Words in a note file.
 uint32_t countWordsInFile(const std::string& path);
 // Notes of earlier versions were Markdown (.md) files. Converts each to Rich
@@ -116,8 +117,7 @@ bool renameNote(const std::string& from, const std::string& to);
 bool deleteNote(const std::string& name);
 
 // --- config.json ---------------------------------------------------------------------
-// Sets the Google client values, keeping any other keys in the file.
-bool setGoogleClient(const std::string& id, const std::string& secret);
+// (the time zone; see setTimezone)
 
 // --- Settings (SD card) --------------------------------------------------------
 // Frames of the quick typing waveform (20 ms each at 50 Hz on X4).
@@ -178,8 +178,15 @@ void rememberWifi(const WifiCredential& cred);
 // Removes a saved network and its password.
 void forgetWifi(const std::string& ssid);
 
-std::string loadRefreshToken();
-void saveRefreshToken(const std::string& token);  // "" erases it
+// Where the notes sync to, and the token that lets this device in.
+struct ChaletLogin {
+  std::string url;  // "https://host"
+  std::string token;
+};
+ChaletLogin loadChaletLogin();
+bool saveChaletLogin(const ChaletLogin& login);  // an empty one erases it
+uint32_t chaletSyncedAt();  // 0: never
+void setChaletSyncedAt(uint32_t when);
 
 // The device's own Wi-Fi network, for sharing files with a computer that joins
 // it: a name that tells one device from another ("XType-3F2A"), and a password

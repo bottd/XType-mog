@@ -283,8 +283,41 @@ Response request(const char* method, const String& url, const String& bearer, co
   return r;
 }
 
+Response download(const String& url, const String& bearer, FsFile& file) {
+  Response r;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    String host;
+    if (!beginRequest(url, bearer, nullptr, host)) {
+      closeConnections();
+      r = beginFailureResponse();
+    } else {
+      const int status = g_http->GET();
+      if (status != 200) {
+        r = finish(status, host);
+      } else {
+        const int expected = g_http->getSize();
+        const int got = g_http->writeToStream(&file);
+        if (got >= 0 && (expected < 0 || got == expected)) {
+          r = Response{};
+          r.status = status;
+          g_http->end();
+        } else {
+          r = finish(got < 0 ? got : HTTPC_ERROR_CONNECTION_LOST, host);
+        }
+      }
+    }
+    if (attempt == 0 && shouldRetryTransport(r) && file.truncate(0) && file.seekSet(0)) {
+      closeConnections();
+      delay(350);
+      if (connected()) continue;
+    }
+    break;
+  }
+  return r;
+}
+
 Response upload(const char* method, const String& url, const String& bearer, const char* contentType, FsFile& file,
-                size_t size) {
+                size_t size, const char* ifMatch) {
   Response r;
   for (int attempt = 0; attempt < 2; ++attempt) {
     String host;
@@ -294,6 +327,7 @@ Response upload(const char* method, const String& url, const String& bearer, con
     } else if (size == 0) {
       r = finish(g_http->sendRequest(method, static_cast<uint8_t*>(nullptr), 0), host);
     } else {
+      if (ifMatch) g_http->addHeader("If-Match", ifMatch);
       r = finish(g_http->sendRequest(method, &file, size), host);
     }
     if (attempt == 0 && shouldRetryTransport(r) && (size == 0 || file.seekSet(0))) {

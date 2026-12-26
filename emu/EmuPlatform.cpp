@@ -20,7 +20,7 @@
 
 #include "App.h"
 #include "Console.h"
-#include "Drive.h"
+#include "Chalet.h"
 #include "Hw.h"
 #include "Keyboard.h"
 #include "Net.h"
@@ -1512,93 +1512,22 @@ bool syncClock(const char*, bool alreadyValid, uint32_t, CancelFn, bool* fresh, 
 }
 
 Response request(const char*, const String&, const String&, const char*, const String&) { return {}; }
-Response upload(const char*, const String&, const String&, const char*, FsFile&, size_t) { return {}; }
+Response download(const String&, const String&, FsFile&) { return {}; }
+Response upload(const char*, const String&, const String&, const char*, FsFile&, size_t, const char*) { return {}; }
 
 }  // namespace net
 
-// --- drive:: implementation ---------------------------------------------------------
+// --- chalet:: implementation --------------------------------------------------------
 
-namespace drive {
+namespace chalet {
 
 bool configured() { return true; }
+std::string setUp(const std::string&, const std::string&) { return {}; }
+void forget() {}
+uint32_t lastSyncedAt() { return 0; }
+Result sync(Ui&) { return {true, {}, "The emulator has no chalet to sync with."}; }
 
-bool signedIn() {
-  ensureLoaded();
-  return g_store.driveSignedIn;
-}
-
-void signOut() {
-  ensureLoaded();
-  g_store.driveSignedIn = false;
-  g_store.driveLastSyncedAt = 0;
-  g_store.driveWaitingApproval = false;
-  g_store.driveApproved = false;
-  saveStore();
-  pushStateToJs();
-}
-
-uint32_t lastSyncedAt() {
-  ensureLoaded();
-  uint32_t at = g_store.driveLastSyncedAt;
-  for (const auto& n : g_store.notes) {
-    if (n.syncedAt > at) at = n.syncedAt;
-  }
-  return at;
-}
-
-void noteRenamed(const std::string&, const std::string&) {}
-void noteDeleted(const std::string&) {}
-
-Result sync(Ui& ui, const char*) {
-  ensureLoaded();
-  Result res;
-  if (!g_store.driveSignedIn) {
-    g_store.driveWaitingApproval = true;
-    g_store.driveApproved = false;
-    pushStateToJs();
-    ui.showSignIn("https://www.google.com/device", "XTYP-DEMO");
-    while (!g_store.driveApproved) {
-      if (ui.cancelled()) {
-        g_store.driveWaitingApproval = false;
-        pushStateToJs();
-        res.message = "Google Drive sign-in cancelled.";
-        return res;
-      }
-      delay(40);
-    }
-    g_store.driveWaitingApproval = false;
-    g_store.driveSignedIn = true;
-    saveStore();
-    pushStateToJs();
-  }
-
-  const std::vector<std::string> names = storage::listNotes();
-  std::vector<storage::SyncRecord> synced;
-  const uint32_t nowSec = storage::now();
-  for (size_t i = 0; i < names.size(); ++i) {
-    if (ui.cancelled()) {
-      res.message = "Sync cancelled.";
-      return res;
-    }
-    char line[160];
-    snprintf(line, sizeof(line), "Uploading %zu of %zu: %s", i + 1, names.size(), names[i].c_str());
-    ui.status(line);
-    delay(220);
-    const std::vector<storage::NoteInfo> infos = storage::noteInfos({names[i]});
-    const uint32_t words = infos.empty() ? 0 : infos.front().words;
-    synced.push_back({names[i], words, nowSec});
-    ++res.uploaded;
-  }
-  storage::recordSynced(synced);
-  if (nowSec != 0) g_store.driveLastSyncedAt = nowSec;
-  saveStore();
-  res.ok = true;
-  res.message = "Synced " + std::to_string(res.uploaded) + (res.uploaded == 1 ? " note" : " notes") +
-                " to simulated Google Drive (local browser storage).";
-  return res;
-}
-
-}  // namespace drive
+}  // namespace chalet
 
 // --- Entrypoint ---------------------------------------------------------------------
 

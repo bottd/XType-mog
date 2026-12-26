@@ -7,7 +7,7 @@
 #include <functional>
 #include <string>
 
-#include "Drive.h"
+#include "Chalet.h"
 #include "Hw.h"
 #include "Storage.h"
 #include "xcore/Editor.h"
@@ -16,7 +16,7 @@
 #include "xcore/TouchKeyboard.h"
 #include "xcore/Ui.h"
 
-class App : private drive::Ui {
+class App : private chalet::Ui {
  public:
   App() : editor_(buf_) {}
   void begin();
@@ -114,9 +114,8 @@ class App : private drive::Ui {
   bool noteNavOverlay();
   bool searchNote(const std::string& initial, bool skipPrompt = false);
 
-  // --- drive::Ui -------------------------------------------------------------------
+  // --- chalet::Ui -------------------------------------------------------------------
   void status(const char* line) override;
-  void showSignIn(const char* url, const char* userCode) override;
   bool cancelled() override;
 
   storage::Settings settings_;

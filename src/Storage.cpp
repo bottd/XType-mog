@@ -532,14 +532,6 @@ bool deleteNote(const std::string& name) {
   return true;
 }
 
-bool setGoogleClient(const std::string& id, const std::string& secret) {
-  JsonDocument doc;
-  readJson(kConfigPath, doc);
-  doc["google_client_id"] = id;
-  doc["google_client_secret"] = secret;
-  return writeJson(kConfigPath, doc, true);
-}
-
 SelfTest selfTest(int cycles) {
   SelfTest r;
   const std::string file = std::string(kRootDir) + "/.selftest";
@@ -752,6 +744,8 @@ bool ensureParents(const std::string& path) {
   return true;
 }
 }  // namespace
+
+bool makeFolders(const std::string& name) { return ensureParents(notePath(name)); }
 
 bool createNote(const std::string& name, bool asMarkdown) {
   const bool isMog = xcore::isMogName(name);
@@ -1004,22 +998,44 @@ Hotspot hotspot() {
   return hs;
 }
 
-std::string loadRefreshToken() {
+ChaletLogin loadChaletLogin() {
+  ChaletLogin login;
   Preferences prefs;
-  if (!prefs.begin(kNvsNamespace, true)) return {};
-  const String t = prefs.getString("gtok", "");
+  if (!prefs.begin(kNvsNamespace, true)) return login;
+  login.url = prefs.getString("chUrl", "").c_str();
+  login.token = prefs.getString("chTok", "").c_str();
   prefs.end();
-  return std::string(t.c_str());
+  return login;
 }
 
-void saveRefreshToken(const std::string& token) {
+bool saveChaletLogin(const ChaletLogin& login) {
+  Preferences prefs;
+  if (!prefs.begin(kNvsNamespace, false)) return false;
+  bool ok = true;
+  if (login.token.empty()) {
+    prefs.remove("chUrl");
+    prefs.remove("chTok");
+    prefs.remove("chAt");
+  } else {
+    ok = prefs.putString("chUrl", login.url.c_str()) == login.url.size() &&
+         prefs.putString("chTok", login.token.c_str()) == login.token.size();
+  }
+  prefs.end();
+  return ok;
+}
+
+uint32_t chaletSyncedAt() {
+  Preferences prefs;
+  if (!prefs.begin(kNvsNamespace, true)) return 0;
+  const uint32_t at = prefs.getULong("chAt", 0);
+  prefs.end();
+  return at;
+}
+
+void setChaletSyncedAt(uint32_t when) {
   Preferences prefs;
   if (!prefs.begin(kNvsNamespace, false)) return;
-  if (token.empty()) {
-    prefs.remove("gtok");
-  } else {
-    prefs.putString("gtok", token.c_str());
-  }
+  prefs.putULong("chAt", when);
   prefs.end();
 }
 
