@@ -577,7 +577,7 @@ uint32_t countWordsInFile(const std::string& path) {
   FsFile f = SdMan.open(path.c_str(), O_RDONLY);
   if (!f) return 0;
   WordCounter w;
-  const bool isMd = endsWith(path, kOldExt);
+  const bool isMd = endsWith(path, kOldExt) || xcore::isMogName(path);
   xcore::rtf::Reader reader(countSink, &w);
   char chunk[512];
   for (;;) {
@@ -595,6 +595,7 @@ uint32_t countWordsInFile(const std::string& path) {
 }
 
 bool noteIsMarkdown(const std::string& name) {
+  if (xcore::isMogName(name)) return true;  // plain text on the card
   const std::string mdPath = std::string(kNotesDir) + "/" + name + kOldExt;
   const std::string rtfPath = std::string(kNotesDir) + "/" + name + kExt;
   const bool hasMd = SdMan.exists(mdPath.c_str());
@@ -605,10 +606,12 @@ bool noteIsMarkdown(const std::string& name) {
 }
 
 std::string notePath(const std::string& name) {
+  if (xcore::isMogName(name)) return std::string(kNotesDir) + "/" + name;
   return std::string(kNotesDir) + "/" + name + (noteIsMarkdown(name) ? kOldExt : kExt);
 }
 
 bool noteExists(const std::string& name) {
+  if (xcore::isMogName(name)) return SdMan.exists(notePath(name).c_str());
   const std::string rtfPath = std::string(kNotesDir) + "/" + name + kExt;
   const std::string mdPath = std::string(kNotesDir) + "/" + name + kOldExt;
   return SdMan.exists(rtfPath.c_str()) || SdMan.exists(mdPath.c_str());
@@ -641,10 +644,44 @@ std::vector<std::string> listNotes() {
   return names;
 }
 
+std::vector<std::string> listFolder(const std::string& dir, const std::string& after, size_t limit) {
+  std::vector<std::string> page;
+  std::string path = std::string(kNotesDir) + "/" + dir;
+  path.pop_back();  // the '/' at the end
+  FsFile d = SdMan.open(path.c_str());
+  if (!d || !d.isDirectory() || limit == 0) return page;
+  const bool newestFirst = dir.compare(0, 9, "journals/") == 0;
+  auto before = [&](const std::string& a, const std::string& b) {
+    return newestFirst ? xcore::nameLess(b, a) : xcore::nameLess(a, b);
+  };
+  FsFile f;
+  char name[256];
+  while (f.openNext(&d, O_RDONLY)) {
+    const bool isDir = f.isDirectory();
+    const size_t len = f.getName(name, sizeof(name));
+    f.close();
+    if (len == 0 || name[0] == '.') continue;
+    std::string s = dir + name;
+    if (isDir) {
+      s += '/';
+    } else if (!xcore::isMogName(s)) {
+      continue;
+    }
+    if (!after.empty() && !before(after, s)) continue;
+    if (page.size() == limit) {
+      if (!before(s, page.back())) continue;
+      page.pop_back();
+    }
+    page.insert(std::lower_bound(page.begin(), page.end(), s, before), std::move(s));
+  }
+  d.close();
+  return page;
+}
+
 LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf, bool rawMarkdown) {
   buf.clear();
   const bool isMd = noteIsMarkdown(name);
-  const std::string path = std::string(kNotesDir) + "/" + name + (isMd ? kOldExt : kExt);
+  const std::string path = notePath(name);
   // Finish (or undo) a save that was interrupted by a power cut.
   SdMan.recoverWrittenFile(path.c_str());
   FsFile f = SdMan.open(path.c_str(), O_RDONLY);
@@ -669,7 +706,7 @@ LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf, bool rawMar
       }
     }
     f.close();
-    if (result == LoadResult::Ok && !rawMarkdown) xcore::importMarkdown(buf);
+    if (result == LoadResult::Ok && !rawMarkdown && !xcore::isMogName(name)) xcore::importMarkdown(buf);
     if (result != LoadResult::Ok) buf.clear();
     return result;
   }
@@ -695,21 +732,36 @@ LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf, bool rawMar
 
 bool saveNote(const std::string& name, const xcore::TextBuffer& buf) {
   const bool isMd = noteIsMarkdown(name);
-  const std::string path = std::string(kNotesDir) + "/" + name + (isMd ? kOldExt : kExt);
+  const bool isMog = xcore::isMogName(name);
+  const std::string path = notePath(name);
   // One immediate retry: card errors on this shared bus are usually transient.
   for (int attempt = 0; attempt < 2; ++attempt) {
-    if (writeNoteVerified(path, buf, isMd)) return true;
+    // A Mog note is written as the bytes it is.
+    if (isMog ? writeVerified(path, buf) : writeNoteVerified(path, buf, isMd)) return true;
     Serial.printf("[sd] saving %s failed (attempt %d)\n", path.c_str(), attempt + 1);
   }
   return false;
 }
 
+namespace {
+// Makes every folder on the way to `path`, which lies below the notes folder.
+bool ensureParents(const std::string& path) {
+  for (size_t at = path.find('/', strlen(kNotesDir) + 1); at != std::string::npos; at = path.find('/', at + 1)) {
+    if (!ensureDir(path.substr(0, at).c_str())) return false;
+  }
+  return true;
+}
+}  // namespace
+
 bool createNote(const std::string& name, bool asMarkdown) {
-  const std::string path = std::string(kNotesDir) + "/" + name + (asMarkdown ? kOldExt : kExt);
+  const bool isMog = xcore::isMogName(name);
+  const std::string path =
+      isMog ? notePath(name) : std::string(kNotesDir) + "/" + name + (asMarkdown ? kOldExt : kExt);
+  if (isMog && !ensureParents(path)) return false;
   xcore::TextBuffer empty;
   if (!empty.allocate(16)) return false;
   for (int attempt = 0; attempt < 2; ++attempt) {
-    if (writeNoteVerified(path, empty, asMarkdown)) return true;
+    if (isMog ? writeVerified(path, empty) : writeNoteVerified(path, empty, asMarkdown)) return true;
     Serial.printf("[sd] creating %s failed (attempt %d)\n", path.c_str(), attempt + 1);
   }
   return false;

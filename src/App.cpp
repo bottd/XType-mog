@@ -1331,7 +1331,7 @@ void App::applyLayout(bool viewOnly) {
 }
 
 bool App::toggleMarkdownView() {
-  if (!noteIsMarkdown_) return false;
+  if (!noteIsMarkdown_ || noteIsMog_) return false;
   const size_t oldCursor = editor_.cursor();
   const bool wasUnsaved = buf_.revision() != savedRevision_;
   if (!settings_.markdownRaw) {
@@ -1362,6 +1362,7 @@ bool App::openNote(const std::string& name, uint32_t cursor) {
     buf_.setGrowGuard(heapAllowsAnotherBlock);
   }
   noteIsMarkdown_ = storage::noteIsMarkdown(name);
+  noteIsMog_ = xcore::isMogName(name);
   const storage::LoadResult r = storage::loadNote(name, buf_, rawMarkdownView());
   if (r != storage::LoadResult::Ok) {
     char body[200];
@@ -1375,6 +1376,7 @@ bool App::openNote(const std::string& name, uint32_t cursor) {
     buf_.release();
     noteName_.clear();
     noteIsMarkdown_ = false;
+    noteIsMog_ = false;
     message("Could not open note", body);
     return false;
   }
@@ -1397,6 +1399,7 @@ bool App::openNote(const std::string& name, uint32_t cursor) {
 void App::closeNote() {
   noteName_.clear();
   noteIsMarkdown_ = false;
+  noteIsMog_ = false;
   buf_.release();
   dirtySinceMs_ = 0;
 }
@@ -1788,7 +1791,14 @@ void App::editNote() {
         } else if (selLayout.contains(tx, ty)) {
           tapCount = 0;
           holdSelectingText = false;
-          switch (selLayout.hitTest(tx, ty)) {
+          auto action = selLayout.hitTest(tx, ty);
+          if (rawMarkdownView() &&
+              (action == ui::SelectionAction::Bold || action == ui::SelectionAction::Italic ||
+               action == ui::SelectionAction::Underline || action == ui::SelectionAction::Heading1 ||
+               action == ui::SelectionAction::Heading2 || action == ui::SelectionAction::Heading3)) {
+            action = ui::SelectionAction::None;  // plain text holds no formatting codes
+          }
+          switch (action) {
             case ui::SelectionAction::Bold:
               edited = editor_.toggleStyle(xcore::rt::kBold);
               break;
@@ -2246,14 +2256,14 @@ std::string formatNoteDetail(const storage::NoteInfo& info) {
 
 // The X4's home: a plain list, worked with the buttons or the keyboard.
 void App::mainMenuText() {
-  enum Action { New, Recent, AllNotes, FontSettings, Bluetooth, Wifi, Sync, Backlight, Launcher, OtherApp };
+  enum Action { Today, New, Recent, AllNotes, FontSettings, Bluetooth, Wifi, Sync, Backlight, Launcher, OtherApp };
   constexpr size_t kRecentShown = 3;
   struct Entry {
     Action action;
     std::string note;  // for Recent
   };
   // What to keep selected when the menu is rebuilt: an action, plus the note for Recent.
-  Entry selected = noteName_.empty() ? Entry{New, {}} : Entry{Recent, noteName_};
+  Entry selected = noteName_.empty() ? Entry{Today, {}} : Entry{Recent, noteName_};
 
   for (;;) {
     // The notes to offer: recently opened ones that still exist, topped up with
@@ -2278,7 +2288,8 @@ void App::mainMenuText() {
       entries.push_back({a, {}});
       menu.add(label, std::move(value));
     };
-    add(New, "New note");
+    add(Today, "Today");
+    add(New, "New zettel");
     menu.items.back().plus = true;
     const std::vector<storage::NoteInfo> infos = storage::noteInfos(recent);
     for (size_t k = 0; k < recent.size(); ++k) {
@@ -2289,7 +2300,8 @@ void App::mainMenuText() {
       entries.push_back({Recent, name});
       // "312 words · saved 11/28/26 8:14 PM · synced 11/27/26 9:02 PM"; the menu
       // moves parts to a further line when they do not fit on one.
-      menu.add(name, storage::noteIsMarkdown(name) ? ".md" : ".rtf", true, formatNoteDetail(info));
+      menu.add(name, xcore::isMogName(name) ? "" : storage::noteIsMarkdown(name) ? ".md" : ".rtf", true,
+               formatNoteDetail(info));
     }
     add(AllNotes, "All notes", ">");
     add(FontSettings, "Settings", ">");
@@ -2314,8 +2326,11 @@ void App::mainMenuText() {
     }
     selected = entries[static_cast<size_t>(i)];
     switch (selected.action) {
+      case Today:
+        openToday();
+        break;
       case New:
-        newNote();
+        newZettel();
         break;
       case Recent:
         if (selected.note == noteName_) {
@@ -2366,7 +2381,7 @@ void App::mainMenuText() {
     if (wantEditor_ && !noteName_.empty()) return;
     wantEditor_ = false;
     // After opening or creating a note that then failed to show, keep the menu on it.
-    if (!noteName_.empty() && (selected.action == New || selected.action == AllNotes)) selected = Entry{Recent, noteName_};
+    if (!noteName_.empty() && (selected.action == Today || selected.action == New || selected.action == AllNotes)) selected = Entry{Recent, noteName_};
   }
 }
 
@@ -2537,7 +2552,7 @@ void App::mainMenu() {
       case ui::HomeAction::None:
         break;
       case ui::HomeAction::NewNote:
-        newNote();
+        newZettel();
         break;
       case ui::HomeAction::RecentNote:
         if (selNote == noteName_) {
@@ -2644,8 +2659,6 @@ void App::settingsMenuText() {
     Orient,
     Zone,
     Layout,
-    Format,
-    MdView,
     TypingMode,
     TypingRefresh,
     Caret,
@@ -2701,10 +2714,6 @@ void App::settingsMenuText() {
     row(Orient, "Orientation", xcore::orientationName(settings_.orientation));
     row(Zone, "Time zone", timezoneShortName(storage::timezone()));
     row(Layout, "Keyboard layout", xcore::keyLayout(keyboard::layout()).name);
-    row(Format, "File format", settings_.markdownFormat ? "Markdown" : "Rich Text");
-    if (settings_.markdownFormat) {
-      row(MdView, "Markdown view", settings_.markdownRaw ? "Plain text" : "Rendered");
-    }
     row(TypingMode, "Typing mode", typingModeName(settings_.scrollMode));
     row(TypingRefresh, "Typing refresh", settings_.noBlinkRefresh ? "Slow (no blinky)" : "Fast (but blinky)");
     row(Caret, "Caret style", caretStyleName(settings_.caretStyle));
@@ -2742,18 +2751,6 @@ void App::settingsMenuText() {
         keyboardLayoutMenu();
         nextMode = hw::Refresh::Clean;
         continue;
-      case Format:
-        settings_.markdownFormat = !settings_.markdownFormat;
-        nextMode = hw::Refresh::Fast;
-        break;
-      case MdView:
-        if (!noteName_.empty() && noteIsMarkdown_) {
-          toggleMarkdownView();
-        } else {
-          settings_.markdownRaw = !settings_.markdownRaw;
-        }
-        nextMode = hw::Refresh::Fast;
-        break;
       case TypingMode:
         // Cycle: 1/2 page -> Full page -> Typewriter -> 1/2 page.
         switch (settings_.scrollMode) {
@@ -3265,6 +3262,10 @@ bool App::noteSettings() {
 }
 
 void App::renameNote() {
+  if (noteIsMog_) {
+    message("Rename it on your computer", "A Mog note's name is its path in the chalet, and other notes link to it.");
+    return;
+  }
   if (!saveNow()) return;  // the file must hold the text before it is moved
   rememberPosition();
   const std::string from = noteName_;
@@ -3304,6 +3305,7 @@ bool App::deleteNote() {
   const std::string name = noteName_;
   if (name.empty()) return false;
   const std::string body =
+      noteIsMog_ ? "Delete \"" + name + "\" from this device?" :
       "Delete \"" + name +
       "\"?\n\nIf you've already synced / saved the note to Google Drive, deleting it here only deletes it from "
       "the device, not in Google Drive.";
@@ -3326,199 +3328,114 @@ bool App::deleteNote() {
   return true;
 }
 
-void App::newNote() {
-  // A free "Untitled N" name, offered so a note can be started without typing one.
-  std::string fallback;
-  for (int n = 1; n < 1000; ++n) {
-    fallback = "Untitled " + std::to_string(n);
-    if (!storage::noteExists(fallback)) break;
-  }
-  char prompt[160];
-  snprintf(prompt, sizeof(prompt), "Type a name and press Enter. Leave it empty to use \"%s\".", fallback.c_str());
-
-  ui::TextField field;
-  field.maxLen = xcore::kMaxNoteNameLen;
-  bool asMarkdown = settings_.markdownFormat;
-  int selected = 0;  // 0 = Create (default), 1 = File format
-
-  xcore::Canvas& c = hw::canvas();
-  const bool touch = hw::hasTouch();
-  bool oskOpen = touch && !keyboard::connected();
-  ui::TouchKeyboard osk;
-  bool dirty = true;
-  hw::Refresh mode = hw::Refresh::Clean;
-  bool wasConnected = keyboard::connected();
-  ui::TextEntryLayout layout;
-  ui::TextEntryListLayout listLayout;
-
-  auto tryCreate = [&]() -> bool {
-    std::string name = xcore::sanitizeNoteName(field.text);
-    if (field.text.empty()) name = fallback;
-    if (name.empty()) {
-      message("Name not usable", "Use letters, digits, spaces or simple punctuation in the name.");
-      mode = hw::Refresh::Clean;
-      dirty = true;
-      return false;
-    }
-    if (storage::noteExists(name)) {
-      message("Name already used", "A note with that name already exists. Pick another name, or open the existing "
-                                   "note from \"All notes\".");
-      mode = hw::Refresh::Clean;
-      dirty = true;
-      return false;
-    }
-    if (!closeNoteSafely()) return true;  // exit New note if current note could not be saved
-    if (!storage::createNote(name, asMarkdown)) {
-      message("Could not create note", "Writing to the SD card failed. Check that the card is seated and not full.");
-      return true;
-    }
-    storage::recordSaved(name, 0, storage::now());
-    wantEditor_ = openNote(name, 0);
-    return true;
-  };
-
-  for (;;) {
-    if (keyboard::connected() != wasConnected) {
-      wasConnected = keyboard::connected();
-      dirty = true;
-    }
-    if (dirty) {
-      c.clear();
-      drawStatus("New note", nullptr, touch, oskOpen, touch);
-      layout = ui::drawTextEntry(c, nullptr, prompt, field, nullptr, !touch);
-      const char* fmtVal = asMarkdown ? "Markdown (.md)" : "Rich Text (.rtf)";
-      listLayout = ui::drawTextEntryList(c, layout.actionsY, selected, "Create", "File format", fmtVal, !touch);
-      if (touch) {
-        if (oskOpen) osk.draw(c);
-      } else {
-        drawControls("Cancel", selected == 0 ? "Create" : "Change", true, nullptr);
-      }
-      hw::show(mode);
-      mode = hw::Refresh::Fast;
-      dirty = false;
-    }
-    KeyEvent ev;
-    hw::TouchEvent tev;
-    uint32_t wait = 100;
-    while (nextEvent(ev, wait, touch ? &tev : nullptr)) {
-      wait = 0;
-      if (ev.key == Key::None && touch) {
-        if (tev.holdMove || tev.holdEnd || tev.swipe) continue;
-        int tx = 0, ty = 0;
-        c.mapTouch(tev.nx, tev.ny, tx, ty);
-        if (ty < ui::statusBarHeight()) {
-          if (ui::hitTestKeyboardToggle(c, tx, ty)) {
-            oskOpen = !oskOpen;
-            mode = hw::Refresh::Page;
-            dirty = true;
-          } else if (tx < 80) {
-            return;
-          }
-          continue;
-        }
-        if (oskOpen && ty >= osk.top(c)) {
-          const ui::OskResult res = osk.hitTest(c, tx, ty);
-          if (res.action == ui::OskAction::Char) {
-            dirty = field.insert(res.ch) || dirty;
-          } else if (res.action == ui::OskAction::Backspace) {
-            dirty = field.backspace() || dirty;
-          } else if (res.action == ui::OskAction::Enter) {
-            if (selected == 1) {
-              asMarkdown = !asMarkdown;
-              dirty = true;
-            } else if (tryCreate()) {
-              return;
-            }
-          } else if (res.action == ui::OskAction::Tab) {
-            dirty = field.insert(' ') || dirty;
-          } else if (res.action == ui::OskAction::StateChanged) {
-            mode = hw::Refresh::Page;
-            dirty = true;
-          }
-          continue;
-        }
-        const int hitRow = listLayout.hitTestRow(tx, ty);
-        if (hitRow == 0) {
-          selected = 0;
-          if (tryCreate()) return;
-          continue;
-        }
-        if (hitRow == 1) {
-          selected = 1;
-          asMarkdown = !asMarkdown;
-          dirty = true;
-          continue;
-        }
-        if (!oskOpen && tx >= layout.boxX && tx < layout.boxX + layout.boxW && ty >= layout.boxY &&
-            ty < layout.boxY + layout.boxH) {
-          oskOpen = true;
-          mode = hw::Refresh::Page;
-          dirty = true;
-        }
-        continue;
-      }
-      if (ev.key == Key::Char && !ev.ctrl && !ev.alt) {
-        if (ev.ch) {
-          dirty = field.insert(ev.ch) || dirty;
-        } else {
-          char plain[2];
-          const size_t n = xcore::asciiFold(ev.cp, plain);
-          for (size_t k = 0; k < n; ++k) dirty = field.insert(plain[k]) || dirty;
-        }
-      } else if (ev.key == Key::Backspace) {
-        dirty = field.backspace() || dirty;
-      } else if (isDown(ev)) {
-        if (selected != 1) {
-          selected = 1;
-          dirty = true;
-        }
-      } else if (isUp(ev)) {
-        if (selected != 0) {
-          selected = 0;
-          dirty = true;
-        }
-      } else if (isSelect(ev) && !ev.repeat) {
-        if (selected == 1) {
-          asMarkdown = !asMarkdown;
-          dirty = true;
-        } else if (tryCreate()) {
-          return;
-        }
-      } else if (isBack(ev) && !ev.repeat) {
-        return;
-      } else if (isCmdChar(ev, 'o') && !ev.repeat) {
-        rotateOrientation();
-        mode = hw::Refresh::Clean;
-        dirty = true;
-      }
-    }
-  }
-}
-
-void App::openNoteMenu() {
-  const std::vector<std::string> names = storage::listNotes();
-  if (names.empty()) {
-    message("No notes yet", "Choose \"New note\" to start writing.");
-    return;
-  }
-  const std::vector<storage::NoteInfo> infos = storage::noteInfos(names);
-  ui::Menu menu;
-  menu.title = "All notes";
-  for (size_t k = 0; k < names.size(); ++k) {
-    storage::NoteInfo info = infos[k];
-    if (names[k] == noteName_) info.words = static_cast<uint32_t>(editor_.wordCount());
-    menu.add(names[k], storage::noteIsMarkdown(names[k]) ? ".md" : ".rtf", true, formatNoteDetail(info));
-    if (names[k] == noteName_) menu.selected = static_cast<int>(k);
-  }
-  const int i = runMenu(menu, "Open");
-  if (i < 0) return;
-  const std::string& name = names[static_cast<size_t>(i)];
+// Opens a Mog note, first creating it if the card does not have it.
+void App::openOrCreate(const std::string& name) {
   if (name == noteName_) {
     wantEditor_ = true;
     return;
   }
   if (!closeNoteSafely()) return;
+  if (!storage::noteExists(name)) {
+    if (!storage::createNote(name, true)) {
+      message("Could not create note", "Writing to the SD card failed. Check that the card is seated and not full.");
+      return;
+    }
+    storage::recordSaved(name, 0, storage::now());
+  }
   wantEditor_ = openNote(name, 0);
+}
+
+void App::openToday() {
+  if (const uint32_t when = storage::now()) {
+    const time_t t = static_cast<time_t>(when);
+    struct tm tm {};
+    localtime_r(&t, &tm);
+    openOrCreate(xcore::journalName(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday));
+    return;
+  }
+  // The clock is only known once it has been set from the network.
+  ui::TextField field;
+  field.maxLen = 10;
+  for (;;) {
+    if (!textEntry("Today", "The clock is not set. Type today's date as YYYY-MM-DD and press Enter.", field, "Open")) {
+      return;
+    }
+    const std::string name = xcore::journalNameFromDate(field.text);
+    if (!name.empty()) {
+      openOrCreate(name);
+      return;
+    }
+    message("Not a date", "Type the date as YYYY-MM-DD, such as 2026-12-26.");
+  }
+}
+
+void App::newZettel() {
+  ui::TextField field;
+  field.maxLen = xcore::kMaxNoteNameLen;
+  for (;;) {
+    if (!textEntry("New zettel", "Type its id and name, such as \"1a4 new note\", and press Enter.", field, "Create")) {
+      return;
+    }
+    const std::string name = xcore::zettelName(field.text);
+    if (name.empty()) {
+      message("Name not usable", "Start with an id that begins with a digit, then a space or a dash, then a name.");
+    } else if (storage::noteExists(name)) {
+      message("Name already used", "A zettel with that name already exists. Pick another name, or open the existing "
+                                   "one from \"All notes\".");
+    } else {
+      openOrCreate(name);
+      return;
+    }
+  }
+}
+
+// Browses the folders of notes, a page at a time.
+void App::openNoteMenu() {
+  constexpr size_t kPage = 40;
+  struct Place {
+    std::string dir;
+    std::string after;
+    int selected = 0;
+  };
+  std::vector<Place> places{{"", "", 0}};
+  while (!places.empty()) {
+    const Place here = places.back();
+    std::vector<std::string> names = storage::listFolder(here.dir, here.after, kPage + 1);
+    const bool more = names.size() > kPage;
+    if (more) names.pop_back();
+    if (names.empty()) {
+      message("No notes here", "Choose \"Today\" or \"New zettel\" to start writing.");
+      places.pop_back();
+      continue;
+    }
+    ui::Menu menu;
+    menu.title = here.dir.empty() ? "All notes" : here.dir.substr(0, here.dir.size() - 1);
+    for (const std::string& name : names) {
+      const bool folder = name.back() == '/';
+      std::string label = name.substr(here.dir.size());
+      label.resize(label.size() - (folder ? 1 : 3));  // without "/" or ".mg"
+      menu.add(label, folder ? ">" : "", !folder);
+    }
+    if (more) menu.add("More", ">");
+    menu.selected = here.selected;
+    const int i = runMenu(menu, "Open");
+    if (i < 0) {
+      places.pop_back();
+      continue;
+    }
+    places.back().selected = i;
+    if (static_cast<size_t>(i) == names.size()) {
+      places.push_back({here.dir, names.back(), 0});
+      continue;
+    }
+    const std::string& name = names[static_cast<size_t>(i)];
+    if (name.back() == '/') {
+      places.push_back({name, "", 0});
+      continue;
+    }
+    openOrCreate(name);
+    return;
+  }
 }
 
 // --- Bluetooth ---------------------------------------------------------------------------

@@ -1,5 +1,17 @@
 # XType
 
+> **XType-mog** is a fork of [XType](https://github.com/arussellturner/XType) for
+> writing [Mog](https://git.drake.bot/drake/tree-sitter-mog) notes on an Xteink X3.
+>
+> - Notes are `.mg` files under `/XType/notes`, in the chalet's own folders
+>   (`journals/YYYY/MM/DD.mg`, `zettel/<id>-<slug>.mg`). They are always edited as
+>   plain text and saved as the bytes typed; there is no Markdown conversion.
+> - The home screen has **Today** and **New zettel** in place of New note, and
+>   **All notes** browses the folders.
+> - Mog notes are not synced yet: Google Drive sync skips them.
+>
+> The rest of this README is upstream's, and describes the parts not changed.
+
 A bare-bones, distraction-free writing firmware for the **Xteink X3**
 (ESP32-C3, 792×528), **Xteink X4 v1 (USB-C)** (ESP32-C3, 800×480), **Xteink X4 v2
 ("Classic")** (ESP32-S3, 800×480 — Beta, not device tested), and **Xteink X4

@@ -1148,8 +1148,29 @@ std::vector<std::string> listNotes() {
   ensureLoaded();
   std::vector<std::string> names;
   names.reserve(g_store.notes.size());
-  for (const auto& n : g_store.notes) names.push_back(n.name);
+  for (const auto& n : g_store.notes) {
+    if (!xcore::isMogName(n.name)) names.push_back(n.name);
+  }
   std::sort(names.begin(), names.end(), xcore::nameLess);
+  return names;
+}
+
+std::vector<std::string> listFolder(const std::string& dir, const std::string& after, size_t limit) {
+  ensureLoaded();
+  std::vector<std::string> names;
+  for (const auto& n : g_store.notes) {
+    if (!xcore::isMogName(n.name) || n.name.compare(0, dir.size(), dir) != 0) continue;
+    const size_t slash = n.name.find('/', dir.size());
+    names.push_back(slash == std::string::npos ? n.name : n.name.substr(0, slash + 1));
+  }
+  const bool newestFirst = dir.compare(0, 9, "journals/") == 0;
+  auto before = [&](const std::string& a, const std::string& b) {
+    return newestFirst ? xcore::nameLess(b, a) : xcore::nameLess(a, b);
+  };
+  std::sort(names.begin(), names.end(), before);
+  names.erase(std::unique(names.begin(), names.end()), names.end());
+  if (!after.empty()) names.erase(names.begin(), std::upper_bound(names.begin(), names.end(), after, before));
+  if (names.size() > limit) names.resize(limit);
   return names;
 }
 
@@ -1163,7 +1184,7 @@ LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf, bool rawMar
       buf.clear();
       return LoadResult::TooLarge;
     }
-    if (!rawMarkdown) xcore::importMarkdown(buf);
+    if (!rawMarkdown && !xcore::isMogName(name)) xcore::importMarkdown(buf);
     g_store.settings.lastNote = name;
     pushStateToJs();
     return LoadResult::Ok;

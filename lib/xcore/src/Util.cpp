@@ -1,5 +1,7 @@
 #include "xcore/Util.h"
 
+#include <cstdio>
+
 namespace xcore {
 
 std::string sanitizeNoteName(const std::string& raw) {
@@ -23,6 +25,48 @@ std::string sanitizeNoteName(const std::string& raw) {
   size_t start = 0;
   while (start < out.size() && (out[start] == '.' || out[start] == ' ')) ++start;
   return out.substr(start);
+}
+
+bool isMogName(const std::string& name) {
+  return name.size() > 3 && name.compare(name.size() - 3, 3, ".mg") == 0;
+}
+
+std::string journalName(int year, int month, int day) {
+  if (year < 1 || year > 9999 || month < 1 || month > 12 || day < 1) return {};
+  static const int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+  if (day > kDays[month - 1] + (month == 2 && leap ? 1 : 0)) return {};
+  char out[48];
+  std::snprintf(out, sizeof(out), "journals/%04d/%02d/%02d.mg", year, month, day);
+  return out;
+}
+
+std::string journalNameFromDate(const std::string& typed) {
+  if (typed.size() != 10 || typed[4] != '-' || typed[7] != '-') return {};
+  int part[3] = {0, 0, 0};
+  int k = 0;
+  for (size_t i = 0; i < typed.size(); ++i) {
+    if (i == 4 || i == 7) {
+      ++k;
+    } else if (typed[i] < '0' || typed[i] > '9') {
+      return {};
+    } else {
+      part[k] = part[k] * 10 + (typed[i] - '0');
+    }
+  }
+  return journalName(part[0], part[1], part[2]);
+}
+
+std::string zettelName(const std::string& typed) {
+  std::string name = sanitizeNoteName(typed);
+  if (isMogName(name)) name.resize(name.size() - 3);
+  for (char& c : name) {
+    if (c == ' ') c = '-';
+  }
+  const size_t cut = name.find_first_of("-_");
+  if (name.empty() || name[0] < '0' || name[0] > '9' || cut == std::string::npos) return {};
+  if (name.find_first_not_of("-_", cut) == std::string::npos) return {};
+  return "zettel/" + name + ".mg";
 }
 
 uint32_t crc32Update(uint32_t crc, const void* data, size_t len) {

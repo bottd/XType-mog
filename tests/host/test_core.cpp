@@ -1870,6 +1870,18 @@ static void testKeyLayouts() {
   }
 }
 
+// A Mog note is edited in the plain layout: nothing typed is taken for Markdown.
+static void testMogTypedLiterally() {
+  TextBuffer buf;
+  CHECK(buf.allocate(4096));
+  Editor ed(buf);
+  ed.setLayout(&face(Face::Regular, 2), 700, 10);
+  const std::string text =
+      "# H\n- a\n-- b\n. one\n> q\n---\n**b** __i__ ``code`` ~~s~~ \\**not bold\\**\n#| A || B ||\n[[#: 2 X]]((2))\n";
+  for (const char c : text) CHECK(ed.type(&c, 1));
+  CHECK(contents(buf) == text);
+}
+
 static void testUtil() {
   CHECK(sanitizeNoteName("Chapter 7") == "Chapter 7");
   CHECK(sanitizeNoteName("  hello   world  ") == "hello world");
@@ -1883,6 +1895,18 @@ static void testUtil() {
   CHECK(sanitizeNoteName("caf\xC3\xA9") == "caf");
   CHECK(sanitizeNoteName(std::string(500, 'x')).size() == kMaxNoteNameLen);
   CHECK(sanitizeNoteName(std::string("a\0b\nc", 5)) == "abc");
+
+  CHECK(isMogName("zettel/1a-x.mg") && !isMogName(".mg") && !isMogName("a.md") && !isMogName("a.mg.tmp"));
+  CHECK(journalName(2026, 12, 26) == "journals/2026/12/26.mg");
+  CHECK(journalName(2028, 2, 29) == "journals/2028/02/29.mg");
+  CHECK(journalName(2026, 2, 29) == "" && journalName(1900, 2, 29) == "" && journalName(2026, 13, 1) == "");
+  CHECK(journalNameFromDate("2026-01-05") == "journals/2026/01/05.mg");
+  CHECK(journalNameFromDate("2026-1-05") == "" && journalNameFromDate("2026-04-31") == "");
+  CHECK(journalNameFromDate("") == "" && journalNameFromDate("2026/01/05") == "");
+  CHECK(zettelName("1a4a2 new note") == "zettel/1a4a2-new-note.mg");
+  CHECK(zettelName("12a1,Gen,1-multiple.mg") == "zettel/12a1,Gen,1-multiple.mg");
+  CHECK(zettelName("1_x") == "zettel/1_x.mg" && zettelName("1a/../b c") == "zettel/1a..b-c.mg");
+  CHECK(zettelName("index") == "" && zettelName("1a") == "" && zettelName("1a-") == "" && zettelName("") == "");
 
   CHECK(crc32Update(0, "123456789", 9) == 0xCBF43926u);  // standard check value
   CHECK(crc32Update(crc32Update(0, "1234", 4), "56789", 5) == 0xCBF43926u);
@@ -5060,6 +5084,7 @@ int main() {
   testHidKeyboard();
   testKeyLayouts();
   testUtil();
+  testMogTypedLiterally();
   testDrivePlanner();
   testFileShare();
   testShareCards();

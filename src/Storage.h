@@ -38,7 +38,13 @@ struct SelfTest {
 SelfTest selfTest(int cycles);
 
 // --- Notes -------------------------------------------------------------------
-std::vector<std::string> listNotes();  // names without ".rtf"/".md", sorted
+std::vector<std::string> listNotes();  // not Mog notes; names without ".rtf"/".md", sorted
+// One folder of Mog notes, for browsing: `dir` is relative to the notes folder
+// ("" is the top, else it ends in "/"). Returns up to `limit` entries that sort
+// after `after` ("" for the start), as full names; a folder's ends in "/". Only
+// a page is held in memory, however many notes the folder has. Folders of
+// digits (journal years, months) and journal days list newest first.
+std::vector<std::string> listFolder(const std::string& dir, const std::string& after, size_t limit);
 std::string notePath(const std::string& name);
 bool noteExists(const std::string& name);
 bool noteIsMarkdown(const std::string& name);
