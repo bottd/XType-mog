@@ -19,8 +19,8 @@
 #include <BleKeyboardHost.h>
 
 #include "App.h"
-#include "Console.h"
 #include "Chalet.h"
+#include "Console.h"
 #include "Hw.h"
 #include "Keyboard.h"
 #include "Net.h"
@@ -1525,7 +1525,7 @@ bool configured() { return true; }
 std::string setUp(const std::string&, const std::string&) { return {}; }
 void forget() {}
 uint32_t lastSyncedAt() { return 0; }
-Result sync(Ui&) { return {true, {}, "The emulator has no chalet to sync with."}; }
+Result sync(Ui&, const std::vector<std::string>&) { return {true, {}, "The emulator has no chalet to sync with."}; }
 
 }  // namespace chalet
 

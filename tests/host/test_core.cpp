@@ -1900,6 +1900,12 @@ struct PretendSync : SyncIo {
     return std::string(56, '0') + out;
   }
   SyncSummary run() {
+    prepare();
+    const SyncSummary s = syncNotes(*this);
+    if (s.listComplete && s.recorded) base = next;
+    return s;
+  }
+  void prepare() {
     remoteLines.clear();
     baseLines.clear();
     localNames.clear();
@@ -1909,9 +1915,6 @@ struct PretendSync : SyncIo {
     for (const auto& [p, v] : base) baseLines.push_back(v + " " + p);
     for (const auto& [p, t] : card) localNames.push_back(p);
     l = 0;
-    const SyncSummary s = syncNotes(*this);
-    if (s.listComplete && s.recorded) base = next;
-    return s;
   }
   void rewind() override { r = b = 0; }
   bool remoteLine(std::string& o) override { return r < remoteLines.size() ? (o = remoteLines[r++], true) : false; }
@@ -1970,18 +1973,7 @@ static void testChaletSyncMemory() {
   for (int i = 0; i < 3000; ++i) s.server["zettel/" + std::to_string(i) + "-n.mg"] = "t" + std::to_string(i);
   CHECK(s.run().downloaded == 3000);
   s.card["zettel/7-n.mg"] = "edited";
-  s.remoteLines.reserve(4000);  // the pretend server's own lists are not the device's
-  s.baseLines.reserve(4000);
-  s.localNames.reserve(4000);
-  s.next.clear();
-  s.remoteLines.clear();
-  for (const auto& [p, t] : s.server) s.remoteLines.push_back(PretendSync::rev(t) + " " + p);
-  s.remoteLines.push_back("end 3000");
-  s.baseLines.clear();
-  for (const auto& [p, v] : s.base) s.baseLines.push_back(v + " " + p);
-  s.localNames.clear();
-  for (const auto& [p, t] : s.card) s.localNames.push_back(p);
-  s.l = 0;
+  s.prepare();  // the pretend server's own lists do not count
   g_largestAlloc = 0;
   g_watchAlloc = true;
   const SyncSummary r = syncNotes(s);

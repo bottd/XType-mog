@@ -199,7 +199,6 @@ class DeviceIo : public xcore::SyncIo {
       SdMan.remove(tmp.c_str());
       return stopForCard();
     }
-    if (!local_.empty()) updated.push_back(path);
     return xcore::SyncStep::Ok;
   }
 
@@ -211,7 +210,6 @@ class DeviceIo : public xcore::SyncIo {
     f.close();
     // An answer lost on the way makes the save look refused the second time.
     if (!r.ok() && !(r.status == 409 && r.body == local_.c_str())) return failed(path, r);
-    sent.push_back(path);
     return xcore::SyncStep::Ok;
   }
 
@@ -253,8 +251,6 @@ class DeviceIo : public xcore::SyncIo {
 
   std::string failure;  // the first thing that went wrong
   bool cancelled = false;
-  std::vector<std::string> sent;
-  std::vector<std::string> updated;  // replaced on the card by the server's text
 
  private:
   String address(const std::string& path) const {
@@ -321,7 +317,7 @@ void forget() { storage::saveChaletLogin({}); }
 
 uint32_t lastSyncedAt() { return storage::chaletSyncedAt(); }
 
-Result sync(Ui& ui) {
+Result sync(Ui& ui, const std::vector<std::string>& recent) {
   Result res;
   res.title = "Sync did not finish";
   ui.status("Asking the chalet for its notes...");
@@ -339,18 +335,6 @@ Result sync(Ui& ui) {
     res.message = "The list of notes did not arrive whole. Nothing was changed; try again.";
     return res;
   }
-
-  const uint32_t now = storage::now();
-  for (const std::string& name : io.updated) {
-    storage::recordSaved(name, storage::countWordsInFile(storage::notePath(name)), now);
-  }
-  std::vector<storage::SyncRecord> records;
-  for (const auto* names : {&io.sent, &io.updated}) {
-    for (const std::string& name : *names) {
-      records.push_back({name, storage::countWordsInFile(storage::notePath(name)), now});
-    }
-  }
-  storage::recordSynced(records);
 
   std::string text = count(sum.uploaded, "sent, ") + count(sum.downloaded, "received.");
   if (sum.uploaded + sum.downloaded + sum.conflicts + sum.removed + sum.later == 0) text = "Everything is up to date.";
@@ -375,7 +359,18 @@ Result sync(Ui& ui) {
   }
   res.message = text;
   res.ok = sum.finished && recorded;
-  if (res.ok && now != 0) storage::setChaletSyncedAt(now);
+  const uint32_t now = storage::now();
+  if (!res.ok || now == 0) return res;
+  storage::setChaletSyncedAt(now);
+  std::vector<storage::SyncRecord> records;
+  for (const std::string& name : recent) {
+    if (!xcore::isChaletName(name) || !storage::noteExists(name)) continue;
+    const uint32_t words = storage::countWordsInFile(storage::notePath(name));
+    if (words == 0) continue;  // blank: not sent
+    storage::recordSaved(name, words, 0);  // the text may be the chalet's now; when it was saved here stays
+    records.push_back({name, words, now});
+  }
+  storage::recordSynced(records);
   return res;
 }
 

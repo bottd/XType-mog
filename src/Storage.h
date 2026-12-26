@@ -1,12 +1,12 @@
 // Notes on the SD card, app settings, and secrets.
 //
-//   /XType/notes/<name>.rtf  the notes (Rich Text)
+//   /XType/notes/             the notes: Mog in the chalet's folders, others .rtf or .md
 //   /XType/settings.json     font size, orientation, last note and cursor
-//   /XType/config.json       Google OAuth client id/secret (written by the user)
-//   /XType/sync.json         Drive file ids and checksums of what was uploaded
+//   /XType/config.json       the time zone
+//   /XType/chalet-sync.txt   what each note was at the last sync (Chalet.cpp)
 //   /XType/index.json        per-note word counts and save/sync times, for the menus
 //
-// Wi-Fi passwords and the Google refresh token are kept in the chip's NVS
+// Wi-Fi passwords and the chalet's sync token are kept in the chip's NVS
 // instead, so they do not travel with the removable card.
 #pragma once
 #include <cstdint>
@@ -117,7 +117,6 @@ bool renameNote(const std::string& from, const std::string& to);
 bool deleteNote(const std::string& name);
 
 // --- config.json ---------------------------------------------------------------------
-// (the time zone; see setTimezone)
 
 // --- Settings (SD card) --------------------------------------------------------
 // Frames of the quick typing waveform (20 ms each at 50 Hz on X4).

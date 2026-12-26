@@ -2246,11 +2246,15 @@ void App::noteRecent(const std::string& name) {
 }
 
 namespace {
-std::string formatNoteDetail(const storage::NoteInfo& info) {
+std::string formatNoteDetail(const std::string& name, const storage::NoteInfo& info) {
   std::string detail = std::to_string(info.words) + (info.words == 1 ? " word" : " words");
   const uint32_t savedAt = info.savedAt ? info.savedAt : info.syncedAt;
   if (savedAt) detail += " \xC2\xB7 saved " + storage::formatWhen(savedAt, true);
-  detail += info.syncedAt ? " \xC2\xB7 synced " + storage::formatWhen(info.syncedAt, true) : " \xC2\xB7 not synced";
+  if (info.syncedAt) {
+    detail += " \xC2\xB7 synced " + storage::formatWhen(info.syncedAt, true);
+  } else if (!xcore::isMogName(name)) {  // one that came from the chalet has no record here until the next sync
+    detail += " \xC2\xB7 not synced";
+  }
   return detail;
 }
 }  // namespace
@@ -2302,7 +2306,7 @@ void App::mainMenuText() {
       // "312 words · saved 11/28/26 8:14 PM · synced 11/27/26 9:02 PM"; the menu
       // moves parts to a further line when they do not fit on one.
       menu.add(name, xcore::isMogName(name) ? "" : storage::noteIsMarkdown(name) ? ".md" : ".rtf", true,
-               formatNoteDetail(info));
+               formatNoteDetail(name, info));
     }
     add(AllNotes, "All notes", ">");
     add(FontSettings, "Settings", ">");
@@ -2418,7 +2422,7 @@ void App::mainMenu() {
       const std::string& name = recent[k];
       storage::NoteInfo info = infos[k];
       if (name == noteName_) info.words = static_cast<uint32_t>(editor_.wordCount());  // live, not as last recorded
-      state.recent.push_back({name, formatNoteDetail(info)});
+      state.recent.push_back({name, formatNoteDetail(name, info)});
     }
     state.keyboard = keyboardConnState();
     state.wifi = storage::loadWifi().empty() ? ui::ConnState::Disconnected : ui::ConnState::Connected;
@@ -3946,18 +3950,18 @@ bool App::cancelled() { return backPressed(); }
 
 // Sync / Save, from the home screen: sync now, or forget the chalet.
 void App::syncMenu() {
-  enum class SyncAction { SyncNow, Disconnect, ShareHotspot, ShareNetwork };
+  enum class SyncAction { SyncNow, Forget, ShareHotspot, ShareNetwork };
   int selected = 0;
   bool focusBack = false;
   const std::string hotspotName = storage::hotspot().name;
   for (;;) {
-    const bool signedIn = chalet::configured();
+    const bool ready = chalet::configured();
     const std::vector<storage::WifiCredential> savedWifi = storage::loadWifi();
     ui::Menu menu;
     menu.title = "Sync / Save";
     std::vector<SyncAction> actions;
     std::string syncDetail;
-    if (signedIn) {
+    if (ready) {
       const uint32_t lastSync = chalet::lastSyncedAt();
       if (lastSync != 0) {
         const std::string when = storage::formatWhen(lastSync, true);
@@ -3973,10 +3977,10 @@ void App::syncMenu() {
     menu.items.back().syncCard = true;
     menu.items.back().cardIcon = ui::CardIcon::HomeWifi;
     actions.push_back(SyncAction::SyncNow);
-    if (signedIn) {
+    if (ready) {
       menu.add("Forget the chalet");
       menu.items.back().stippleSelect = true;
-      actions.push_back(SyncAction::Disconnect);
+      actions.push_back(SyncAction::Forget);
     }
     // Without the chalet: the notes (and the card's books) in a computer's
     // browser. A card each, like the one above: which Wi-Fi network it is, and
@@ -3994,11 +3998,10 @@ void App::syncMenu() {
     menu.selected = selected < static_cast<int>(menu.items.size()) ? selected : 0;
     menu.backFocused = focusBack;
     focusBack = false;
-    const int i = runMenu(menu, "Select",
-                          nullptr);
+    const int i = runMenu(menu, "Select");
     if (i < 0) return;
     selected = i;
-    if (actions[static_cast<size_t>(i)] == SyncAction::Disconnect) {
+    if (actions[static_cast<size_t>(i)] == SyncAction::Forget) {
       ui::Menu confirm;
       confirm.title = "Forget the chalet?";
       confirm.add("Cancel");
@@ -4053,6 +4056,12 @@ bool App::syncNow() {
   const bool wasFailed = saveFailed_;
   progress("Connecting...", firstStep);
   suspendNote();
+  // A note that could not be saved is still open. Syncing would change its file
+  // underneath it, and the next save would then undo what came from the chalet.
+  if (!noteName_.empty()) {
+    message("Not synced", "The open note could not be saved to the SD card, so nothing was synced.");
+    return false;
+  }
   if (!wasFailed && saveFailed_) progress("Connecting...", firstStep);
   if (restartBt || keyboard::running()) {
     for (int tries = 0; tries < 50 && !keyboard::end(); ++tries) delay(100);
@@ -4150,7 +4159,7 @@ bool App::syncNow() {
                   "(clear any login screen on your phone), or switch to a phone hotspot under Wi-Fi.";
       }
     } else if (haveTime) {
-      result = chalet::sync(*this);
+      result = chalet::sync(*this, settings_.recent);
       logHeap("sync: done");
       Serial.printf("[stack] loop task minimum free during sync: %u bytes\n",
                     static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));

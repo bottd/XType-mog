@@ -740,23 +740,19 @@ bool saveNote(const std::string& name, const xcore::TextBuffer& buf) {
   return false;
 }
 
-namespace {
-// Makes every folder on the way to `path`, which lies below the notes folder.
-bool ensureParents(const std::string& path) {
+bool makeFolders(const std::string& name) {
+  const std::string path = notePath(name);
   for (size_t at = path.find('/', strlen(kNotesDir) + 1); at != std::string::npos; at = path.find('/', at + 1)) {
     if (!ensureDir(path.substr(0, at).c_str())) return false;
   }
   return true;
 }
-}  // namespace
-
-bool makeFolders(const std::string& name) { return ensureParents(notePath(name)); }
 
 bool createNote(const std::string& name, bool asMarkdown) {
   const bool isMog = xcore::isMogName(name);
   const std::string path =
       isMog ? notePath(name) : std::string(kNotesDir) + "/" + name + (asMarkdown ? kOldExt : kExt);
-  if (isMog && !ensureParents(path)) return false;
+  if (isMog && !makeFolders(name)) return false;
   xcore::TextBuffer empty;
   if (!empty.allocate(16)) return false;
   for (int attempt = 0; attempt < 2; ++attempt) {

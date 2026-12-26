@@ -3,6 +3,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace chalet {
 
@@ -26,7 +27,8 @@ std::string setUp(const std::string& url, const std::string& token);
 void forget();
 uint32_t lastSyncedAt();
 
-// Wi-Fi must be connected and the clock set.
-Result sync(Ui& ui);
+// Wi-Fi must be connected and the clock set. `recent` names the notes whose
+// word count and time of sync the menus show.
+Result sync(Ui& ui, const std::vector<std::string>& recent);
 
 }  // namespace chalet
