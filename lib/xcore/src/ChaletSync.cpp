@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <deque>
 
 #include "xcore/Util.h"
 
@@ -55,8 +56,12 @@ uint64_t pathKey(const std::string& path) {
   return h;
 }
 
+// The keys of every known note. In small blocks (a deque), because the device
+// rarely has a large one free, and running out of memory restarts it.
+using Keys = std::deque<uint64_t>;
+
 // Whether the server's list came through whole, and how many notes it has.
-bool checkRemote(SyncIo& io, std::vector<uint64_t>& keys) {
+bool checkRemote(SyncIo& io, Keys& keys) {
   std::string text;
   std::string last;
   size_t count = 0;
@@ -109,12 +114,18 @@ SyncSummary syncNotes(SyncIo& io) {
   std::vector<std::string> fresh;  // on the card, in neither list
   size_t total = 0;
   {
-    std::vector<uint64_t> keys;
+    Keys keys;
     io.rewind();
     if (!checkRemote(io, keys)) return sum;
     sum.listComplete = true;
     total = keys.size();
-    for (advance(io, false, base); base.some; advance(io, false, base)) keys.push_back(pathKey(base.path));
+    std::sort(keys.begin(), keys.end());
+    // Nearly every note of the last sync is in the server's list too: once is enough.
+    const auto listed = static_cast<Keys::difference_type>(keys.size());
+    for (advance(io, false, base); base.some; advance(io, false, base)) {
+      const uint64_t key = pathKey(base.path);
+      if (!std::binary_search(keys.begin(), keys.begin() + listed, key)) keys.push_back(key);
+    }
     std::sort(keys.begin(), keys.end());
     std::string path;
     while (fresh.size() < kMaxFresh && io.nextLocal(path)) {

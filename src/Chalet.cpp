@@ -331,6 +331,7 @@ Result sync(Ui& ui) {
     res.message = io.failure;
     return res;
   }
+  net::closeConnections();  // its memory is needed while the lists are compared; reopened for the first note
   const xcore::SyncSummary sum = xcore::syncNotes(io);
   const bool recorded = io.finish(sum.listComplete && sum.recorded);
   net::closeConnections();

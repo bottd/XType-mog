@@ -312,7 +312,12 @@ void clockRestore() {
   if (BoardConfig::hasRtc()) {
     g_rtcReady = g_rtc.begin();
     freeink::Rtc::DateTime dt;
-    if (g_rtcReady && g_rtc.now(dt)) {
+    // Until a sync here has set it, the chip holds whatever the last firmware or
+    // the factory left in it, which can be weeks off.
+    Preferences seen;
+    const bool setHere = seen.begin(kNvsNamespace, true) && seen.getULong(kKeyClockEpoch, 0) != 0;
+    seen.end();
+    if (setHere && g_rtcReady && g_rtc.now(dt)) {
       const time_t epoch = dateTimeToEpochUtc(dt);
       if (epoch > kPlausibleEpoch) {
         struct timeval tv{epoch, 0};

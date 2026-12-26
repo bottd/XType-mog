@@ -1953,6 +1953,43 @@ struct PretendSync : SyncIo {
   }
 };
 
+// The largest single allocation made while g_watchAlloc is set.
+static bool g_watchAlloc = false;
+static size_t g_largestAlloc = 0;
+void* operator new(size_t n) {
+  if (g_watchAlloc && n > g_largestAlloc) g_largestAlloc = n;
+  if (void* p = std::malloc(n ? n : 1)) return p;
+  std::abort();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, size_t) noexcept { std::free(p); }
+
+// The X3 has little memory in one piece during a sync, and restarts without it.
+static void testChaletSyncMemory() {
+  PretendSync s;
+  for (int i = 0; i < 3000; ++i) s.server["zettel/" + std::to_string(i) + "-n.mg"] = "t" + std::to_string(i);
+  CHECK(s.run().downloaded == 3000);
+  s.card["zettel/7-n.mg"] = "edited";
+  s.remoteLines.reserve(4000);  // the pretend server's own lists are not the device's
+  s.baseLines.reserve(4000);
+  s.localNames.reserve(4000);
+  s.next.clear();
+  s.remoteLines.clear();
+  for (const auto& [p, t] : s.server) s.remoteLines.push_back(PretendSync::rev(t) + " " + p);
+  s.remoteLines.push_back("end 3000");
+  s.baseLines.clear();
+  for (const auto& [p, v] : s.base) s.baseLines.push_back(v + " " + p);
+  s.localNames.clear();
+  for (const auto& [p, t] : s.card) s.localNames.push_back(p);
+  s.l = 0;
+  g_largestAlloc = 0;
+  g_watchAlloc = true;
+  const SyncSummary r = syncNotes(s);
+  g_watchAlloc = false;
+  CHECK(r.finished && r.uploaded == 1 && r.downloaded == 0 && s.server["zettel/7-n.mg"] == "edited");
+  CHECK(g_largestAlloc <= 4096);  // a block of a deque: 4 KB on a Mac, 512 bytes on the device
+}
+
 static void testChaletSync() {
   CHECK(isChaletName("journals/2026/12/26.mg") && isChaletName("zettel/12a1,Gen,1-multiple.mg"));
   for (const char* bad : {"journals/2026/02/30.mg", "journals/2026/1/01.mg", "journals/a.mg", "index.mg", "zettel/x-y.mg",
@@ -5250,6 +5287,7 @@ int main() {
   testUtil();
   testMogTypedLiterally();
   testChaletSync();
+  testChaletSyncMemory();
   testDrivePlanner();
   testFileShare();
   testShareCards();
