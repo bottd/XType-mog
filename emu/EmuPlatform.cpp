@@ -1167,6 +1167,13 @@ std::vector<std::string> listFolder(const std::string& dir, const std::string& a
   return page.names;
 }
 
+void eachNote(const std::string& dir, const std::function<void(const std::string&)>& each) {
+  ensureLoaded();
+  for (const auto& n : g_store.notes) {
+    if (xcore::isMogName(n.name) && n.name.compare(0, dir.size(), dir) == 0) each(n.name);
+  }
+}
+
 std::vector<std::string> findNotes(const std::string& query, size_t limit) {
   ensureLoaded();
   xcore::NoteFinder finder(query, limit);
@@ -1244,15 +1251,15 @@ bool saveNote(const std::string& name, const xcore::TextBuffer& buf) {
   return true;
 }
 
-bool createNote(const std::string& name, bool asMarkdown) {
+bool createNote(const std::string& name, bool asMarkdown, const std::string& text) {
   ensureLoaded();
   if (findNote(name)) return false;
-  xcore::TextBuffer empty;
-  if (!empty.allocate(16)) return false;
+  xcore::TextBuffer start;
+  if (!start.allocate(text.size() + 16) || !start.insert(0, text.data(), text.size())) return false;
   StoredNote created;
   created.name = name;
   created.markdown = asMarkdown;
-  created.rtf = asMarkdown ? std::string() : serializeRtf(empty);
+  created.rtf = asMarkdown ? text : serializeRtf(start);
   created.words = 0;
   g_store.notes.push_back(std::move(created));
   saveStore();

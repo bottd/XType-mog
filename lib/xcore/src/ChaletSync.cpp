@@ -120,12 +120,19 @@ bool isChaletName(const std::string& path) {
     const auto u = static_cast<unsigned char>(c);
     if (u < 0x20 || u == 0x7F || std::string("\"*:<>?|\\").find(c) != std::string::npos) return false;
   }
-  if (path.compare(0, 9, "journals/") == 0) {
-    if (path.size() != 22 || path[13] != '/' || path[16] != '/') return false;
-    return journalNameFromDate(path.substr(9, 4) + "-" + path.substr(14, 2) + "-" + path.substr(17, 2)) == path;
+  if (path.starts_with(kJournalDir)) return !journalDate(path).empty();
+  if (path.starts_with(kLitDir)) {
+    // Any depth: a book can have a folder of chapters. FAT drops a dot or a space at
+    // the end of a folder's name.
+    for (size_t from = kLitDir.size(); from <= path.size();) {
+      const size_t to = std::min(path.find('/', from), path.size());
+      if (to == from || path[from] == '.' || path[to - 1] == '.' || path[to - 1] == ' ') return false;
+      from = to + 1;
+    }
+    return true;
   }
-  if (path.compare(0, 7, "zettel/") != 0) return false;
-  const std::string name = path.substr(7, path.size() - 10);
+  if (!path.starts_with(kZettelDir)) return false;
+  const std::string name = path.substr(kZettelDir.size(), path.size() - kZettelDir.size() - 3);
   if (name.empty() || name[0] < '0' || name[0] > '9' || name.find('/') != std::string::npos) return false;
   const size_t cut = name.find_first_of("-_");
   return cut != std::string::npos && name.find_first_not_of("-_", cut) != std::string::npos;

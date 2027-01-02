@@ -8,6 +8,7 @@
 #include "xcore/Canvas.h"
 #include "xcore/Editor.h"
 #include "xcore/FontData.h"
+#include "xcore/NoteList.h"
 #include "xcore/TextBuffer.h"
 #include "xcore/TouchKeyboard.h"
 #include "xcore/Ui.h"
@@ -176,14 +177,19 @@ int main(int argc, char** argv) {
         };
         ui::Menu menu;
         menu.title = "XType";
-        menu.add("New note");
-        menu.items.back().plus = true;
-        menu.add("Morning pages", "", true, "64 words \xC2\xB7 saved 11/30/26 9:02 AM \xC2\xB7 synced 11/30/26 9:05 AM");
-        menu.add("Chapter seven", "", true, "1204 words \xC2\xB7 saved 11/29/26 8:14 PM \xC2\xB7 not synced");
-        menu.add("Shopping list", "", true, "8 words \xC2\xB7 not synced");
-        menu.add("All notes", ">");
-        menu.add("Settings", ">");
+        menu.title.clear();
+        menu.pageInStatusBar = true;
+        menu.add("Today");
+        menu.add("New zettel");
+        menu.add("Literature note");
+        menu.add("Find note");
+        menu.add("Fri, Jan 1, 2027", "64 words");
         menu.items.back().ruleAbove = true;
+        menu.add("1a4 What Files Know About Themselves", "1204 words");
+        menu.add("The Shallows", "8 words");
+        menu.add("All notes", ">");
+        menu.items.back().ruleAbove = true;
+        menu.add("Settings", ">");
         menu.add("Keyboard", "Connected");
         menu.add("Wi-Fi", "Not set up");
         menu.add("Sync / Save", ">");
@@ -194,6 +200,41 @@ int main(int argc, char** argv) {
         menu.draw(c);
         ui::drawButtonBar(c, icons);
         save(c, out + "/menu" + famTag + "_" + oc.tag + ".pbm");
+
+        // The literature notes: all of them, narrowed, with none, and by touch.
+        for (int kind = 0; kind < 4; ++kind) {
+          LitFinder lit;
+          for (const char* n : {"lit/carr/the-shallows.mg", "lit/hari/stolen-focus.mg", "lit/newport/deep-work.mg",
+                                "lit/kleppmann/designing-data-intensive-applications/index.mg",
+                                "lit/kleppmann/designing-data-intensive-applications/chapters/6-replication.mg",
+                                "lit/newport/digital-minimalism.mg", "lit/nix.dev/reference.mg", "lit/han/the-burnout-society.mg",
+                                "lit/odell/how-to-do-nothing.mg", "lit/rfc/3629-utf-8.mg", "lit/snyder/on-tyranny.mg"}) {
+            lit.add(n);
+          }
+          lit.ready();
+          ui::TextField query;
+          query.text = kind == 1 ? "data" : kind == 2 ? "plato" : "";
+          const std::vector<uint16_t> found = lit.find(query.text);
+          ui::Picker p;
+          p.hint = "Type an author or title";
+          p.action = "New literature note";
+          p.empty = "No match.";
+          p.count = static_cast<int>(found.size());
+          p.selected = kind == 1 ? 0 : kind == 3 ? 7 : -1;
+          p.row = [&](int i) {
+            const NoteLabel label = noteLabel(lit.name(found[static_cast<size_t>(i)]));
+            return ui::PickerRow{label.name, label.from};
+          };
+          ui::TouchKeyboard osk;
+          const bool touch = kind == 3;
+          c.clear();
+          const ui::PickerLayout l = ui::drawPicker(c, p, query, touch, touch ? osk.top(c) : 0);
+          const std::string page = std::to_string(l.page + 1) + "/" + std::to_string(l.pages);
+          ui::drawStatusBar(c, "Literature note", "87%", nullptr, l.pages > 1 ? page.c_str() : nullptr);
+          if (touch) osk.draw(c);
+          else ui::drawButtonBar(c, icons);
+          save(c, out + "/literature" + std::to_string(kind) + famTag + "_" + oc.tag + ".pbm");
+        }
 
         ui::Menu set;
         set.title = "Settings";
@@ -278,14 +319,19 @@ int main(int argc, char** argv) {
       {
         ui::Menu menu;
         menu.title = "XType";
-        menu.add("New note");
-        menu.items.back().plus = true;
-        menu.add("Morning pages", "", true, "64 words \xC2\xB7 saved 11/30/26 9:02 AM \xC2\xB7 synced 11/30/26 9:05 AM");
-        menu.add("Chapter seven", "", true, "1204 words \xC2\xB7 saved 11/29/26 8:14 PM \xC2\xB7 not synced");
-        menu.add("Shopping list", "", true, "8 words \xC2\xB7 not synced");
-        menu.add("All notes", ">");
-        menu.add("Settings", ">");
+        menu.title.clear();
+        menu.pageInStatusBar = true;
+        menu.add("Today");
+        menu.add("New zettel");
+        menu.add("Literature note");
+        menu.add("Find note");
+        menu.add("Fri, Jan 1, 2027", "64 words");
         menu.items.back().ruleAbove = true;
+        menu.add("1a4 What Files Know About Themselves", "1204 words");
+        menu.add("The Shallows", "8 words");
+        menu.add("All notes", ">");
+        menu.items.back().ruleAbove = true;
+        menu.add("Settings", ">");
         menu.add("Keyboard", "Connected");
         menu.add("Wi-Fi", "Not set up");
         menu.add("Sync / Save", ">");

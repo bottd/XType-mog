@@ -1030,7 +1030,6 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
   constexpr int kNoteBoxPad = 8;   // outline to its contents
   constexpr int kNoteBoxGap = 4;   // above and below the row's text, inside the outline
   constexpr int kNoteFold = 10;
-  constexpr int kPlusW = 13;
   constexpr int kSyncBoxX = 14;         // past the 6px selection bar
   constexpr int kSyncCardR = 8;
   constexpr int kSyncLogoSize = 48;
@@ -1059,7 +1058,6 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
       return area.x + kNoteBoxX + kNoteBoxPad + (it.icon != RowIcon::None ? kRowIconW + 8 : 0);
     }
     if (it.icon != RowIcon::None) return area.x + labelIndent + kRowIconW + 8;
-    if (it.plus && !bubble) return area.x + labelIndent + kPlusW + 8;
     if (it.check) return area.x + labelIndent + kCheckIconW + 8;
     return area.x + labelIndent + (it.home ? kHomeIconW + 8 : 0);
   };
@@ -1392,11 +1390,6 @@ MenuLayout Menu::draw(Canvas& c, bool reserveButtonBar, bool showBackChevron) co
     const int labelX = labelXOf(it);
     if (it.home) drawHomeIcon(c, area.x + labelIndent, baseline - kHomeIconH + 1);
     if (it.note) drawNoteIcon(c, area.x + kNoteBoxX + kNoteBoxPad, baseline - kNoteIconH);
-    if (it.plus && !bubble) {
-      const int px = area.x + labelIndent, cy = baseline - (f.ascent * 2) / 5;
-      c.fillRect(px, cy - 1, kPlusW, 2);
-      c.fillRect(px + kPlusW / 2 - 1, cy - kPlusW / 2, 2, kPlusW);
-    }
     if (it.check) {
       const int cy = baseline - (f.ascent * 2) / 5;
       drawCheckIcon(c, area.x + labelIndent, cy - kCheckIconH / 2);
@@ -1468,23 +1461,16 @@ bool TextField::backspace() {
   return true;
 }
 
-TextEntryLayout drawTextEntry(Canvas& c, const char* title, const char* prompt, const TextField& field,
-                              const char* error, bool reserveButtonBar) {
-  const TextArea area = controlArea(c, reserveButtonBar);
-  const Font& tf = uiBoldFont();
-  const Font& f = uiFont();
-  int y = area.y;
-  if (title && *title) {
-    c.drawTextEllipsis(tf, area.x, y + tf.ascent, title, area.width);
-    y += tf.lineHeight + 12;
-  }
-  if (prompt && *prompt) y = drawWrapped(c, f, area.x, y, area.width, prompt) + 8;
+namespace {
+int fieldBoxHeight() { return uiFont().lineHeight + 16; }
 
-  const int boxTop = y;
-  const int boxH = f.lineHeight + 16;
-  c.drawRect(area.x, boxTop, area.width, boxH);
-  c.drawRect(area.x + 1, boxTop + 1, area.width - 2, boxH - 2);
-  const int innerW = area.width - 24;
+// A text field: its outline, text and caret.
+void drawFieldBox(Canvas& c, int x, int boxTop, int width, const TextField& field) {
+  const Font& f = uiFont();
+  const int boxH = fieldBoxHeight();
+  c.drawRect(x, boxTop, width, boxH);
+  c.drawRect(x + 1, boxTop + 1, width - 2, boxH - 2);
+  const int innerW = width - 24;
   const int baseline = boxTop + 8 + f.ascent;
 
   // Masked fields show bullets for everything but the character just typed.
@@ -1501,12 +1487,114 @@ TextEntryLayout drawTextEntry(Canvas& c, const char* title, const char* prompt, 
   while (start < len && f.textWidth(shown.c_str() + start, len - start) > innerW) {
     start += utf8Len(shown.c_str(), len, start);
   }
-  const int endX = c.drawText(f, area.x + 12, baseline, shown.c_str() + start, len - start);
+  const int endX = c.drawText(f, x + 12, baseline, shown.c_str() + start, len - start);
   c.fillRect(endX + 1, boxTop + 8, 2, f.lineHeight);
+}
+}  // namespace
+
+TextEntryLayout drawTextEntry(Canvas& c, const char* title, const char* prompt, const TextField& field,
+                              const char* error, bool reserveButtonBar) {
+  const TextArea area = controlArea(c, reserveButtonBar);
+  const Font& tf = uiBoldFont();
+  const Font& f = uiFont();
+  int y = area.y;
+  if (title && *title) {
+    c.drawTextEllipsis(tf, area.x, y + tf.ascent, title, area.width);
+    y += tf.lineHeight + 12;
+  }
+  if (prompt && *prompt) y = drawWrapped(c, f, area.x, y, area.width, prompt) + 8;
+
+  const int boxTop = y;
+  const int boxH = fieldBoxHeight();
+  drawFieldBox(c, area.x, boxTop, area.width, field);
   y += boxH + 12;
 
   if (error && *error) y = drawWrapped(c, f, area.x, y, area.width, error) + 12;
   return {area.x, boxTop, area.width, boxH, y};
+}
+
+void Picker::move(int by) {
+  const int rows = count + 1;  // and the action
+  selected = (selected + 1 + by + rows) % rows - 1;
+}
+
+const MenuRowHit* PickerLayout::hitTestRow(int y) const {
+  for (const MenuRowHit& r : rows) {
+    if (y >= r.y && y < r.y + r.h) return &r;
+  }
+  return nullptr;
+}
+
+int PickerLayout::firstOfPage(int by) const { return (page + by + pages) % pages * perPage; }
+
+PickerLayout drawPicker(Canvas& c, const Picker& picker, const TextField& field, bool touch, int bottom) {
+  PickerLayout layout;
+  const TextArea area = controlArea(c, !touch);
+  const Font& f = uiFont();
+  const Font& df = smallFont();
+  constexpr int kMarkerW = 6;
+  constexpr int kIndent = 16;
+  constexpr int kPlus = 13;
+  constexpr int kGap = 8;
+  int y = area.y;
+  const int end = bottom > 0 ? bottom - 4 : area.y + area.height;
+
+  int boxX = area.x;
+  const int boxH = fieldBoxHeight();
+  if (touch) {
+    drawBackButton(c, area.x, y + (boxH - kBackBtnD) / 2);
+    layout.backRight = area.x + kBackBtnD;
+    boxX = layout.backRight + 12;
+  }
+  const int boxW = area.x + area.width - boxX;
+  layout.boxY = y;
+  layout.boxH = boxH;
+  drawFieldBox(c, boxX, y, boxW, field);
+  if (field.text.empty()) c.drawTextEllipsis(df, boxX + 24, y + 8 + f.ascent, picker.hint.c_str(), boxW - 36);
+  y += boxH + kGap;
+
+  const int rowH = f.lineHeight + 2 * (touch ? kListTouchRowPad : kRowPad);
+  auto mark = [&](int index) {
+    if (index == picker.selected) c.fillRect(area.x, y + 3, kMarkerW, rowH - 6);
+    layout.rows.push_back({index, y, rowH});
+    return y + (rowH - f.lineHeight) / 2 + f.ascent;
+  };
+  {
+    const int base = mark(-1);
+    const int px = area.x + kIndent;
+    const int cy = base - (f.ascent * 2) / 5;
+    c.fillRect(px, cy - 1, kPlus, 2);
+    c.fillRect(px + kPlus / 2 - 1, cy - kPlus / 2, 2, kPlus);
+    c.drawTextEllipsis(f, px + kPlus + 8, base, picker.action.c_str(), area.width - kIndent - kPlus - 8);
+    y += rowH;
+  }
+  y += kGap / 2;
+  c.hline(area.x + kIndent, y, area.width - kIndent);
+  y += kGap / 2;
+
+  if (picker.count == 0) {
+    if (!picker.empty.empty() && y + df.lineHeight <= end) {
+      drawWrapped(c, df, area.x + kIndent, y + 6, area.width - kIndent, picker.empty.c_str());
+    }
+    return layout;
+  }
+  layout.perPage = std::max(1, (end - y) / rowH);
+  layout.pages = (picker.count + layout.perPage - 1) / layout.perPage;
+  layout.page = std::max(0, picker.selected) / layout.perPage;
+  const int first = layout.page * layout.perPage;
+  for (int i = first; i < picker.count && i < first + layout.perPage; ++i) {
+    const PickerRow row = picker.row(i);
+    const int base = mark(i);
+    int right = area.x + area.width;
+    if (!row.value.empty()) {
+      const int w = std::min(df.textWidth(row.value.c_str()), area.width / 3);
+      c.drawTextEllipsis(df, right - w, base, row.value.c_str(), w);
+      right -= w + 16;
+    }
+    c.drawTextEllipsis(f, area.x + kIndent, base, row.label.c_str(), right - area.x - kIndent);
+    y += rowH;
+  }
+  return layout;
 }
 
 TextEntryAction TextEntryActionsLayout::hitTest(int x, int y) const {

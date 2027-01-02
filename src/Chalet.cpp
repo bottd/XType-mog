@@ -126,7 +126,7 @@ class DeviceIo : public xcore::SyncIo {
   DeviceIo(Ui& ui, const storage::ChaletLogin& login) : ui_(ui), url_(login.url.c_str()), token_(login.token.c_str()) {}
 
   bool begin() {
-    folders_ = {"journals/", "zettel/"};
+    folders_.assign(std::begin(xcore::kSyncedFolders), std::end(xcore::kSyncedFolders));
     FsFile list = SdMan.open(kListPath, O_RDWR | O_CREAT | O_TRUNC);
     if (!list) return cardFailed();
     const net::Response r = net::download(url_ + "/sync", token_, list);

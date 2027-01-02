@@ -15,10 +15,14 @@
 #include <string>
 #include <vector>
 
+#include "xcore/Util.h"
+
 namespace xcore {
 
-// The notes that sync: "journals/YYYY/MM/DD.mg" and "zettel/<id>-<slug>.mg".
+// The notes that sync: "journals/YYYY/MM/DD.mg", "zettel/<id>-<slug>.mg" and all in "lit/".
 bool isChaletName(const std::string& path);
+// Where they all are.
+inline constexpr std::string_view kSyncedFolders[] = {kJournalDir, kZettelDir, kLitDir};
 
 enum class SyncAction { None, InSync, Download, Upload, Conflict, Remove };
 SyncAction syncAction(const std::string& local, const std::string& base, const std::string& remote);

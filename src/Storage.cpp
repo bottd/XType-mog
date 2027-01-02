@@ -668,9 +668,8 @@ std::vector<std::string> listFolder(const std::string& dir, const std::string& a
   return std::move(page.names);
 }
 
-std::vector<std::string> findNotes(const std::string& query, size_t limit) {
-  xcore::NoteFinder finder(query, limit);
-  std::vector<std::string> folders{""};
+void eachNote(const std::string& root, const std::function<void(const std::string&)>& each) {
+  std::vector<std::string> folders{root};
   while (!folders.empty()) {
     const std::string dir = std::move(folders.back());
     folders.pop_back();
@@ -678,10 +677,15 @@ std::vector<std::string> findNotes(const std::string& query, size_t limit) {
       if (name.back() == '/') {
         folders.push_back(name);
       } else {
-        finder.add(name);
+        each(name);
       }
     });
   }
+}
+
+std::vector<std::string> findNotes(const std::string& query, size_t limit) {
+  xcore::NoteFinder finder(query, limit);
+  eachNote("", [&](const std::string& name) { finder.add(name); });
   return finder.names();
 }
 
@@ -758,15 +762,15 @@ bool makeFolders(const std::string& name) {
   return true;
 }
 
-bool createNote(const std::string& name, bool asMarkdown) {
+bool createNote(const std::string& name, bool asMarkdown, const std::string& text) {
   const bool isMog = xcore::isMogName(name);
   const std::string path =
       isMog ? notePath(name) : std::string(kNotesDir) + "/" + name + (asMarkdown ? kOldExt : kExt);
   if (isMog && !makeFolders(name)) return false;
-  xcore::TextBuffer empty;
-  if (!empty.allocate(16)) return false;
+  xcore::TextBuffer start;
+  if (!start.allocate(text.size() + 16) || !start.insert(0, text.data(), text.size())) return false;
   for (int attempt = 0; attempt < 2; ++attempt) {
-    if (isMog ? writeVerified(path, empty) : writeNoteVerified(path, empty, asMarkdown)) return true;
+    if (isMog ? writeVerified(path, start) : writeNoteVerified(path, start, asMarkdown)) return true;
     Serial.printf("[sd] creating %s failed (attempt %d)\n", path.c_str(), attempt + 1);
   }
   return false;

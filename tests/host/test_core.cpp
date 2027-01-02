@@ -2009,9 +2009,10 @@ static void testChaletSyncMemory() {
 
 static void testChaletSync() {
   CHECK(isChaletName("journals/2026/12/26.mg") && isChaletName("zettel/12a1,Gen,1-multiple.mg"));
+  CHECK(isChaletName("lit/tbr.mg") && isChaletName("lit/nix.dev/reference.mg") && isChaletName("lit/a/b/chapters/1-c.mg"));
   for (const char* bad : {"journals/2026/02/30.mg", "journals/2026/1/01.mg", "journals/a.mg", "index.mg", "zettel/x-y.mg",
                           "zettel/1a.mg", "zettel/1a-.mg", "zettel/a/1-b.mg", "zettel/../1-b.mg", "zettel/1-a:b.mg",
-                          "conflicts/1-b.mg", "/journals/2026/12/26.mg", "zettel/1-b.md", "", "journals/"}) {
+                          "conflicts/1-b.mg", "lit/.mg", "lit//a.mg", "lit/../a.mg", "lit/.b/a.mg", "lit/b./a.mg", "lit/b /a.mg", "lit/a?.mg", "/journals/2026/12/26.mg", "zettel/1-b.md", "", "journals/"}) {
     CHECK(!isChaletName(bad));
   }
   CHECK(syncAction("", "", "") == SyncAction::None && syncAction("a", "", "a") == SyncAction::InSync);
@@ -2159,6 +2160,61 @@ static void testNoteList() {
   const Names found = {"zettel/1a-a-much-longer-name.mg", "zettel/1a2-mid-name.mg", "zettel/1a10-x.mg", "zettel/21a-y.mg"};
   CHECK(find(found, "1a") == found);
   CHECK(find(found, "1a", 2) == Names(found.begin(), found.begin() + 2));
+
+  auto label = [](const std::string& n) { return noteLabel(n).name + "|" + noteLabel(n).from; };
+  CHECK(label("zettel/1a4-what-files_know.mg") == "1a4 What Files Know|");
+  CHECK(label("zettel/12a1,Gen,1-multiple.mg") == "12a1,Gen,1 Multiple|");
+  CHECK(label("zettel/index.mg") == "zettel/index|" && label("zettel/1a-.mg") == "zettel/1a-|");
+  CHECK(label("journals/2026/12/26.mg") == "Sat, Dec 26, 2026|" && label("journals/2028/02/29.mg") == "Tue, Feb 29, 2028|");
+  CHECK(label("journals/2026/02/30.mg") == "journals/2026/02/30|" && label("My draft") == "My draft|");
+  CHECK(label("lit/carr/the-shallows.mg") == "The Shallows|carr" && label("lit/tbr.mg") == "Tbr|");
+  CHECK(label("lit/kleppmann/data-systems/index.mg") == "Data Systems|kleppmann");
+  CHECK(label("lit/kleppmann/data-systems/chapters/6-replication.mg") == "6 Replication (Data Systems)|kleppmann");
+  CHECK(label("conflicts/lit-carr-x.mg") == "conflicts/lit-carr-x|");
+
+  LitFinder lit;
+  const Names books = {"lit/carr/the-shallows.mg", "lit/hari/stolen-focus.mg", "lit/newport/deep-work.mg",
+                       "lit/newport/digital-minimalism.mg", "lit/nix.dev/reference.mg", "lit/tbr.mg"};
+  for (auto it = books.rbegin(); it != books.rend(); ++it) lit.add(*it);
+  lit.add("zettel/1a-carr.mg");
+  lit.ready();
+  auto litFind = [&](const std::string& q) {
+    Names out;
+    for (const uint16_t at : lit.find(q)) out.push_back(lit.name(at));
+    return out;
+  };
+  CHECK(lit.size() == books.size() && litFind("") == books && litFind(" - ") == books);
+  CHECK(litFind("Carr") == Names{books[0]} && litFind("shallows carr") == Names{books[0]});
+  CHECK(litFind("newport d") == (Names{books[2], books[3]}) && litFind("deep-work") == Names{books[2]});
+  CHECK(litFind("nix.dev") == Names{books[4]} && litFind("dgtl") == Names{books[3]} && litFind("nwprt dpwk") == Names{books[2]});
+  CHECK(litFind("re").front() == books[4]);  // starts a word, before those that only have the letters
+  ui::Picker picker;
+  picker.count = 2;
+  for (const int at : {0, 1, -1, 0}) {
+    picker.move(1);
+    CHECK(picker.selected == at);
+  }
+  for (const int at : {-1, 1, 0}) {
+    picker.move(-1);
+    CHECK(picker.selected == at);
+  }
+  picker.count = 0;
+  picker.selected = -1;
+  picker.move(1);
+  CHECK(picker.selected == -1);
+  ui::PickerLayout pages;
+  pages.pages = 3;
+  pages.perPage = 5;
+  CHECK(pages.firstOfPage(1) == 5 && pages.firstOfPage(-1) == 10);
+
+  LitFinder book;
+  const Names parts = {"lit/k/data-applications/index.mg", "lit/k/data-applications/chapters/2-b.mg",
+                       "lit/k/data-applications/chapters/10-a.mg", "lit/k/data-zoo.mg"};
+  for (auto it = parts.rbegin(); it != parts.rend(); ++it) book.add(*it);
+  book.ready();
+  CHECK(book.find("data") == (std::vector<uint16_t>{0, 1, 2, 3}) && book.find("plato").empty());
+  for (uint16_t i = 0; i < 4; ++i) CHECK(book.name(i) == parts[i]);
+  CHECK(litFind("zzz").empty() && litFind("carr zzz").empty() && litFind("mg").empty());
 
   // A sort needs one consistent order, whatever the names.
   uint32_t x = 7;
@@ -2382,6 +2438,20 @@ static void testUtil() {
   CHECK(zettelName("12a1,Gen,1-multiple.mg") == "zettel/12a1,Gen,1-multiple.mg");
   CHECK(zettelName("1_x") == "zettel/1_x.mg" && zettelName("1a/../b c") == "zettel/1a..b-c.mg");
   CHECK(zettelName("index") == "" && zettelName("1a") == "" && zettelName("1a-") == "" && zettelName("") == "");
+  CHECK(litName("Carr", "The Shallows") == "lit/carr/the-shallows.mg");
+  CHECK(litName("O'Brien", "  What's New?  (2nd ed.) ") == "lit/obrien/whats-new-2nd-ed.mg");
+  CHECK(litName("nix.dev", "Reference") == "lit/nix.dev/reference.mg");
+  CHECK(litName(" https://www.Nix.dev/tutorials?a=1", "a") == "lit/nix.dev/a.mg" && litName("nix.dev/x", "a") == "lit/nix.dev/a.mg");
+  CHECK(litName("St. John", "a") == "lit/st-john/a.mg" && litName("Moeller/D'Ambrosio", "a") == "lit/moeller-dambrosio/a.mg");
+  CHECK(litName("../..", "a") == "" && litName("a", "...") == "" && litName("", "a") == "" && litName("a", " ") == "");
+  CHECK(litName("..a..b.", "../c") == "lit/a-b/c.mg");
+  CHECK(isChaletName(litName(std::string(500, 'x'), std::string(500, 'y'))));
+  CHECK(journalDate("journals/2026/12/26.mg") == "2026-12-26" && journalDate("journals/2026/02/30.mg") == "");
+  CHECK(journalDate("journals/2026-12/26.mg") == "" && journalDate("zettel/1a-x.mg") == "");
+  CHECK(bookIndexName("lit/a/b.mg") == "lit/a/b/index.mg" && bookName("lit/a/b/index.mg") == "lit/a/b.mg");
+  CHECK(bookName("lit/a/b.mg") == "lit/a/b.mg");
+  for (const std::string_view dir : kSyncedFolders) CHECK(!isChaletName(std::string(dir)));
+  CHECK(litContent(" Say \"hi\" ") == "``attr:\ntitle \"Say \\\"hi\\\"\"\n``\n\n" && litContent("  ") == "");
 
   CHECK(crc32Update(0, "123456789", 9) == 0xCBF43926u);  // standard check value
   CHECK(crc32Update(crc32Update(0, "1234", 4), "56789", 5) == 0xCBF43926u);

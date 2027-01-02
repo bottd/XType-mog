@@ -35,9 +35,13 @@ class App : private chalet::Ui {
   void settingsMenuText();
   bool noteSettingsText();
   void editNote();
-  void openOrCreate(const std::string& name);
+  // `text` is what the note starts with if it has to be created.
+  void openOrCreate(const std::string& name, const std::string& text = {});
   void openToday();
   void newZettel();
+  void literature();
+  bool pickLiterature(std::string& chosen, std::string& text);
+  bool newLiterature(std::string& name, std::string& text);
   void findNote();
   void openNoteMenu();
   void fontSettingsMenu();

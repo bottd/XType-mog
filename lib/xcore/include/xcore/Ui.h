@@ -3,6 +3,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -119,7 +120,6 @@ struct MenuItem {
   std::string detail;
   bool submenu = false;  // draw right triangle indicator for submenu / subpage
   bool home = false;     // draw a home icon before the label
-  bool plus = false;     // draw a + before the label (plain menus)
   bool check = false;    // draw a checkmark before the label
   bool ruleAbove = false;  // a hairline between this row and the one above
   // A full rectangle round the row (plain menus): sets apart the rows that
@@ -262,6 +262,36 @@ struct TextEntryActionsLayout {
 
 TextEntryActionsLayout drawTextEntryActions(Canvas& c, int y, const char* okLabel, bool kbActive,
                                             bool reserveButtonBar = true);
+
+// A list narrowed by typing: a text field, a row that is always there ("New ..."),
+// and under a hairline the rows that match, a page at a time.
+struct PickerRow {
+  std::string label;
+  std::string value;  // right-aligned in the small font
+};
+struct Picker {
+  std::string hint;    // shown in the field while it is empty
+  std::string action;  // the row that is always there, with a + before it
+  std::string empty;   // shown in place of the rows when there are none
+  int count = 0;
+  std::function<PickerRow(int)> row;  // asked only for the rows on the page
+  int selected = -1;   // -1: the action
+
+  void move(int by);  // one row up or down, round from the last to the action
+};
+struct PickerLayout {
+  int backRight = 0;  // right edge of the Back button; 0 without one (no touch screen)
+  int boxY = 0, boxH = 0;
+  int page = 0;
+  int pages = 1;
+  int perPage = 1;
+  std::vector<MenuRowHit> rows;  // index -1 is the action
+
+  const MenuRowHit* hitTestRow(int y) const;  // null if no row is at that height
+  int firstOfPage(int by) const;              // the first row `by` pages on, going round
+};
+// `bottom` is where the on-screen keyboard starts, or 0 when it is closed.
+PickerLayout drawPicker(Canvas& c, const Picker& picker, const TextField& field, bool touch, int bottom = 0);
 
 // List-like option rows drawn directly beneath a text-entry box (used by New note:
 // row 0 = "Create", row 1 = "File format" with its current value).

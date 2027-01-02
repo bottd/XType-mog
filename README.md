@@ -4,9 +4,12 @@
 > writing [Mog](https://git.drake.bot/drake/tree-sitter-mog) notes on an Xteink X3.
 >
 > - Notes are `.mg` files under `/XType/notes`, in the chalet's own folders
->   (`journals/YYYY/MM/DD.mg`, `zettel/<id>-<slug>.mg`). They are always edited as
+>   (`journals/YYYY/MM/DD.mg`, `zettel/<id>-<slug>.mg`, `lit/...`). They are always edited as
 >   plain text and saved as the bytes typed; there is no Markdown conversion.
-> - The home screen has **Today** and **New zettel** in place of New note.
+> - The home screen has **Today**, **New zettel** and **Literature note** in place of
+>   New note. Literature notes are `lit/<last name or domain>/<title>.mg`: type to
+>   narrow the list (`dgtl` finds Digital Minimalism) and press Enter, or choose
+>   **New literature note**, which asks for the last name or domain and then the title.
 >   **Find note** searches names and dates, and **All notes** browses the folders,
 >   zettels in folgezettel order.
 > - Notes are edited with **Vim keys**: motions, counts, `d` `c` `y` with text
@@ -14,7 +17,8 @@
 >   a note (Esc no longer does). There are no registers, macros or marks. The keys
 >   are listed in `lib/xcore/include/xcore/Vim.h`.
 > - **Sync** goes both ways with the chalet, over chalet-ui's device route, in place
->   of Google Drive. Only journal days and zettels sync. A note changed in both
+>   of Google Drive. Only journal days, zettels and literature notes sync (the last
+>   only if the server offers `lit/`). A note changed in both
 >   places takes the chalet's text, and the device's is kept under `conflicts`.
 >   Deleting on the device does not delete in the chalet; a note gone from the
 >   chalet moves to `removed`. **Sync now** does it at once; what you wrote is also

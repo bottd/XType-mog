@@ -16,6 +16,7 @@
 #include "xcore/Font.h"
 #include "xcore/FontData.h"
 #include "xcore/KeyLayout.h"
+#include "xcore/NoteList.h"
 #include "xcore/Rtf.h"
 #include "xcore/Util.h"
 
@@ -120,6 +121,38 @@ bool sleepSyncSkipped() {
   KeyEvent ev;
   while (hw::pollButton(ev) || console::poll(ev)) pressed = true;
   return pressed && millis() - g_sleepSyncMs > 1500;
+}
+
+std::string wordsText(size_t n) { return std::to_string(n) + (n == 1 ? " word" : " words"); }
+
+// A key's effect on a text field; true if the text changed.
+bool typeInto(ui::TextField& field, const KeyEvent& ev) {
+  if (ev.key == Key::Backspace) return field.backspace();
+  if (ev.key != Key::Char || ev.ctrl || ev.alt) return false;
+  if (ev.ch) return field.insert(ev.ch);
+  if (field.searchQuery) {
+    char bytes[4];
+    const size_t len = xcore::keyEventUtf8(ev, bytes);
+    if (!len || field.text.size() + len > field.maxLen) return false;
+    field.text.append(bytes, len);
+    return true;
+  }
+  if (field.masked) return false;
+  // Names are kept in plain letters: an accented letter is written without its
+  // accent ("e" for "é"). A password takes none.
+  char plain[2];
+  const size_t n = xcore::asciiFold(ev.cp, plain);
+  bool changed = false;
+  for (size_t k = 0; k < n; ++k) changed = field.insert(plain[k]) || changed;
+  return changed;
+}
+
+// The same for a tap on the on-screen keyboard. Enter and its own keys are the caller's.
+bool typeInto(ui::TextField& field, const ui::OskResult& res) {
+  if (res.action == ui::OskAction::Char) return field.insert(res.ch);
+  if (res.action == ui::OskAction::Backspace) return field.backspace();
+  if (res.action == ui::OskAction::Tab) return field.insert(' ');
+  return false;
 }
 
 // Returns +1 for forward (swipe up or left), -1 for backward (swipe down or right).
@@ -1236,18 +1269,12 @@ bool App::textEntry(const char* title, const char* prompt, ui::TextField& field,
         c.mapTouch(tev.nx, tev.ny, tx, ty);
         if (oskOpen && ty >= osk.top(c)) {
           const ui::OskResult res = osk.hitTest(c, tx, ty);
-          if (res.action == ui::OskAction::Char) {
-            dirty = field.insert(res.ch) || dirty;
-          } else if (res.action == ui::OskAction::Backspace) {
-            dirty = field.backspace() || dirty;
-          } else if (res.action == ui::OskAction::Enter) {
-            return true;
-          } else if (res.action == ui::OskAction::Tab) {
-            dirty = field.insert(' ') || dirty;
-          } else if (res.action == ui::OskAction::StateChanged) {
+          if (res.action == ui::OskAction::Enter) return true;
+          if (res.action == ui::OskAction::StateChanged) {
             mode = hw::Refresh::Page;
             dirty = true;
           }
+          dirty = typeInto(field, res) || dirty;
           continue;
         }
         const ui::TextEntryAction hit = actions.hitTest(tx, ty);
@@ -1267,25 +1294,8 @@ bool App::textEntry(const char* title, const char* prompt, ui::TextField& field,
         }
         continue;
       }
-      if (ev.key == Key::Char && !ev.ctrl && !ev.alt) {
-        if (ev.ch) {
-          dirty = field.insert(ev.ch) || dirty;
-        } else if (field.searchQuery) {
-          char bytes[4];
-          const size_t len = xcore::keyEventUtf8(ev, bytes);
-          if (len && field.text.size() + len <= field.maxLen) {
-            field.text.append(bytes, len);
-            dirty = true;
-          }
-        } else if (!field.masked) {
-          // Names are kept in plain letters: an accented letter is written
-          // without its accent ("e" for "é"). A password takes none.
-          char plain[2];
-          const size_t n = xcore::asciiFold(ev.cp, plain);
-          for (size_t k = 0; k < n; ++k) dirty = field.insert(plain[k]) || dirty;
-        }
-      } else if (ev.key == Key::Backspace) {
-        dirty = field.backspace() || dirty;
+      if (typeInto(field, ev)) {
+        dirty = true;
       } else if (isSelect(ev) && !ev.repeat) {
         return true;
       } else if (isBack(ev) && !ev.repeat) {
@@ -2253,11 +2263,11 @@ void App::editNote() {
                    keyboard::capsLock() ? "CAPS " : "");
           const size_t nl = strlen(notices);
           if (nl > 0) notices[nl - 1] = '\0';  // the trailing space
-          noteBar = ui::drawNoteTopBar(c, (vim_.label() + "   " + noteName_).c_str(), page, oskVisible_, notices, !keyboard::connected(),
+          noteBar = ui::drawNoteTopBar(c, (vim_.label() + "   " + xcore::noteLabel(noteName_).name).c_str(), page, oskVisible_, notices, !keyboard::connected(),
                                        styleMask, halfPage > 0);
         } else {
           noteBar = {};
-          drawStatus((vim_.label() + "   " + noteName_).c_str(), page, false, false, false, styleMask);
+          drawStatus((vim_.label() + "   " + xcore::noteLabel(noteName_).name).c_str(), page, false, false, false, styleMask);
         }
       }
       // Three kinds of update. Arriving in the note (it was just opened, or a
@@ -2290,7 +2300,7 @@ void App::noteRecent(const std::string& name) {
 
 namespace {
 std::string formatNoteDetail(const std::string& name, const storage::NoteInfo& info) {
-  std::string detail = std::to_string(info.words) + (info.words == 1 ? " word" : " words");
+  std::string detail = wordsText(info.words);
   const uint32_t savedAt = info.savedAt ? info.savedAt : info.syncedAt;
   if (savedAt) detail += " \xC2\xB7 saved " + storage::formatWhen(savedAt, true);
   if (info.syncedAt) {
@@ -2304,7 +2314,7 @@ std::string formatNoteDetail(const std::string& name, const storage::NoteInfo& i
 
 // The X4's home: a plain list, worked with the buttons or the keyboard.
 void App::mainMenuText() {
-  enum Action { Today, New, Find, Recent, AllNotes, FontSettings, Bluetooth, Wifi, Sync, Backlight, Launcher, OtherApp };
+  enum Action { Today, New, Literature, Find, Recent, AllNotes, FontSettings, Bluetooth, Wifi, Sync, Backlight, Launcher, OtherApp };
   constexpr size_t kRecentShown = 3;
   struct Entry {
     Action action;
@@ -2338,8 +2348,8 @@ void App::mainMenuText() {
     };
     add(Today, "Today");
     add(New, "New zettel");
-    menu.items.back().plus = true;
-    add(Find, "Find note", ">");
+    add(Literature, "Literature note");
+    add(Find, "Find note");
     const std::vector<storage::NoteInfo> infos = storage::noteInfos(recent);
     for (size_t k = 0; k < recent.size(); ++k) {
       const std::string& name = recent[k];
@@ -2347,14 +2357,14 @@ void App::mainMenuText() {
       if (name == noteName_) info.words = static_cast<uint32_t>(editor_.wordCount());  // live, not as last recorded
       if (name == selected.note && selected.action == Recent) menu.selected = static_cast<int>(entries.size());
       entries.push_back({Recent, name});
-      // "312 words · saved 11/28/26 8:14 PM · synced 11/27/26 9:02 PM"; the menu
-      // moves parts to a further line when they do not fit on one.
-      menu.add(name, xcore::isMogName(name) ? "" : storage::noteIsMarkdown(name) ? ".md" : ".rtf", true,
-               formatNoteDetail(name, info));
+      // One line each, so that they and the rows above share a page. When a note was
+      // saved and synced is in its own menu.
+      menu.add(xcore::noteLabel(name).name, wordsText(info.words));
+      menu.items.back().ruleAbove = k == 0;
     }
     add(AllNotes, "All notes", ">");
-    add(FontSettings, "Settings", ">");
     menu.items.back().ruleAbove = true;
+    add(FontSettings, "Settings", ">");
     const size_t btIndex = entries.size();
     add(Bluetooth, "Keyboard", bluetoothStatus());
     const std::vector<storage::WifiCredential> wifi = storage::loadWifi();
@@ -2380,6 +2390,9 @@ void App::mainMenuText() {
         break;
       case New:
         newZettel();
+        break;
+      case Literature:
+        literature();
         break;
       case Find:
         findNote();
@@ -2433,7 +2446,10 @@ void App::mainMenuText() {
     if (wantEditor_ && !noteName_.empty()) return;
     wantEditor_ = false;
     // After opening or creating a note that then failed to show, keep the menu on it.
-    if (!noteName_.empty() && (selected.action == Today || selected.action == New || selected.action == Find || selected.action == AllNotes)) selected = Entry{Recent, noteName_};
+    if (!noteName_.empty() && (selected.action == Today || selected.action == New || selected.action == Literature ||
+                               selected.action == Find || selected.action == AllNotes)) {
+      selected = Entry{Recent, noteName_};
+    }
   }
 }
 
@@ -3097,13 +3113,13 @@ bool App::noteSettingsText() {
     const uint32_t savedAt = info.savedAt ? info.savedAt : info.syncedAt;
     const size_t words = editor_.wordCount();
     ui::Menu menu;
-    menu.title = noteName_;
+    menu.title = xcore::noteLabel(noteName_).name;
     // A table at the top: when the note was last saved and last synced, and how
     // long it was each time.
-    menu.addStat("Last saved", std::to_string(words) + (words == 1 ? " word" : " words"),
+    menu.addStat("Last saved", wordsText(words),
                  savedAt ? storage::formatWhen(savedAt, false) : storage::clockValid() ? "Not yet" : "Time not known");
     if (info.syncedAt) {
-      menu.addStat("Last synced", std::to_string(info.syncedWords) + (info.syncedWords == 1 ? " word" : " words"),
+      menu.addStat("Last synced", wordsText(info.syncedWords),
                    storage::formatWhen(info.syncedAt, false));
     } else {
       menu.addStat("Last synced", "Not synced", " ");
@@ -3207,11 +3223,11 @@ bool App::noteSettings() {
 
     ui::NoteSettingsState state;
     state.title = noteName_;
-    state.savedWords = std::to_string(curWords) + (curWords == 1 ? " word" : " words");
+    state.savedWords = wordsText(curWords);
     state.savedWhen =
         savedAt ? storage::formatWhen(savedAt, false) : (storage::clockValid() ? "Not yet" : "Time not known");
     state.syncedWords =
-        info.syncedAt ? (std::to_string(info.syncedWords) + (info.syncedWords == 1 ? " word" : " words"))
+        info.syncedAt ? (wordsText(info.syncedWords))
                       : "Not synced";
     state.syncedWhen = info.syncedAt ? storage::formatWhen(info.syncedAt, false) : "";
     if (!storage::clockValid()) state.note = "The clock is set during a sync.";
@@ -3377,20 +3393,23 @@ bool App::deleteNote() {
 }
 
 // Opens a Mog note, first creating it if the card does not have it.
-void App::openOrCreate(const std::string& name) {
+void App::openOrCreate(const std::string& name, const std::string& text) {
   if (name == noteName_) {
     wantEditor_ = true;
     return;
   }
   if (!closeNoteSafely()) return;
+  uint32_t cursor = 0;
   if (!storage::noteExists(name)) {
-    if (!storage::createNote(name, true)) {
+    if (!storage::createNote(name, true, text)) {
       message("Could not create note", "Writing to the SD card failed. Check that the card is seated and not full.");
       return;
     }
+    if (!text.empty() && xcore::isChaletName(name)) storage::setChaletPending(true);
     storage::recordSaved(name, 0, storage::now());
+    cursor = static_cast<uint32_t>(text.size());
   }
-  wantEditor_ = openNote(name, 0);
+  wantEditor_ = openNote(name, cursor);
 }
 
 void App::openToday() {
@@ -3437,6 +3456,180 @@ void App::newZettel() {
   }
 }
 
+void App::literature() {
+  std::string name;
+  std::string text;
+  // The list of names is gone from memory by the time the note needs it.
+  if (pickLiterature(name, text)) openOrCreate(name, text);
+}
+
+// Finds a literature note as its author or title is typed, or asks for a new one.
+// `text` is what a new one starts with. False for Back.
+bool App::pickLiterature(std::string& chosen, std::string& text) {
+  xcore::Canvas& c = hw::canvas();
+  const bool touch = hw::hasTouch();
+  progress("Literature note", "Reading the list of notes...");
+  xcore::LitFinder finder;
+  bool all = true;
+  storage::eachNote(std::string(xcore::kLitDir), [&](const std::string& name) {
+    if (!heapAllowsAnotherBlock()) {
+      all = false;
+    } else {
+      finder.add(name);
+    }
+  });
+  finder.ready();
+  if (!all) message("Not every note is listed", "There is not enough memory for all of their names. Leave the open "
+                                                "note and try again, or use \"Find note\".");
+
+  ui::TextField field;
+  field.maxLen = xcore::kMaxNoteNameLen;
+  std::vector<uint16_t> found = finder.find("");
+  ui::Picker picker;
+  picker.hint = "Type an author or title";
+  picker.action = "New literature note";
+  picker.empty = finder.size() == 0 ? "No literature notes on this device yet." : "No match.";
+  picker.count = static_cast<int>(found.size());
+  picker.row = [&](int i) {
+    xcore::NoteLabel label = xcore::noteLabel(finder.name(found[static_cast<size_t>(i)]));
+    return ui::PickerRow{std::move(label.name), std::move(label.from)};
+  };
+  ui::TouchKeyboard osk;
+  bool oskOpen = touch && !keyboard::connected();
+  bool wasConnected = keyboard::connected();
+  bool dirty = true;
+  hw::Refresh mode = hw::Refresh::Clean;
+  ui::PickerLayout layout;
+  int shownPage = 0;
+
+  auto typed = [&](bool changed) {
+    if (!changed) return;
+    found = finder.find(field.text);
+    // Enter takes the best match once something is typed.
+    picker.selected = !found.empty() && field.text.find_first_not_of(' ') != std::string::npos ? 0 : -1;
+    picker.count = static_cast<int>(found.size());
+    dirty = true;
+  };
+  auto turnPage = [&](int by) {
+    if (layout.pages < 2) return;
+    picker.selected = layout.firstOfPage(by);
+    dirty = true;
+  };
+  // False if a new note was not gone through with.
+  auto choose = [&]() {
+    if (picker.selected >= 0) {
+      chosen = finder.name(found[static_cast<size_t>(picker.selected)]);
+      return true;
+    }
+    if (newLiterature(chosen, text)) return true;
+    mode = hw::Refresh::Clean;
+    dirty = true;
+    return false;
+  };
+
+  for (;;) {
+    if (keyboard::connected() != wasConnected) {
+      wasConnected = keyboard::connected();
+      dirty = true;
+    }
+    if (dirty) {
+      c.clear();
+      layout = ui::drawPicker(c, picker, field, touch, oskOpen ? osk.top(c) : 0);
+      char page[16] = {};
+      if (layout.pages > 1) snprintf(page, sizeof(page), "%d/%d", layout.page + 1, layout.pages);
+      drawStatus("Literature note", page[0] ? page : nullptr);
+      if (oskOpen) osk.draw(c);
+      drawControls("Back", "Select", true, nullptr);
+      if (layout.page != shownPage && mode == hw::Refresh::Fast) mode = hw::Refresh::ForcePage;
+      shownPage = layout.page;
+      hw::show(mode);
+      mode = hw::Refresh::Fast;
+      dirty = false;
+    }
+    KeyEvent ev;
+    hw::TouchEvent tev;
+    uint32_t wait = 100;
+    while (nextEvent(ev, wait, touch ? &tev : nullptr)) {
+      wait = 0;  // take everything pending, then redraw once
+      if (ev.key == Key::None && touch) {
+        if (tev.holdMove || tev.holdEnd) continue;
+        if (tev.swipe) {
+          turnPage(swipeDir(c, tev));
+          continue;
+        }
+        int tx = 0, ty = 0;
+        c.mapTouch(tev.nx, tev.ny, tx, ty);
+        if (oskOpen && ty >= osk.top(c)) {
+          const ui::OskResult res = osk.hitTest(c, tx, ty);
+          if (res.action == ui::OskAction::Enter && choose()) return true;
+          if (res.action == ui::OskAction::StateChanged) {
+            mode = hw::Refresh::Page;
+            dirty = true;
+          }
+          typed(typeInto(field, res));
+          continue;
+        }
+        if (tx < layout.backRight + 6 && ty < layout.boxY + layout.boxH) return false;
+        if (ty >= layout.boxY && ty < layout.boxY + layout.boxH) {
+          oskOpen = !oskOpen;
+          mode = hw::Refresh::Page;
+          dirty = true;
+          continue;
+        }
+        if (const xcore::ui::MenuRowHit* hit = layout.hitTestRow(ty)) {
+          picker.selected = hit->index;
+          if (choose()) return true;
+        }
+        continue;
+      }
+      if (isUp(ev) || isCmdChar(ev, 'p') || isCmdChar(ev, 'k')) {
+        picker.move(-1);
+        dirty = true;
+      } else if (isDown(ev) || isCmdChar(ev, 'n') || isCmdChar(ev, 'j')) {
+        picker.move(1);
+        dirty = true;
+      } else if (ev.key == Key::Left || ev.key == Key::Right) {
+        turnPage(ev.key == Key::Right ? 1 : -1);
+      } else if (isSelect(ev) && !ev.repeat) {
+        if (choose()) return true;
+      } else if (isBack(ev) && !ev.repeat) {
+        return false;
+      } else if (isCmdChar(ev, 'o') && !ev.repeat) {
+        rotateOrientation();
+        mode = hw::Refresh::Clean;
+        dirty = true;
+      } else {
+        typed(typeInto(field, ev));
+      }
+    }
+  }
+}
+
+// Asks for the author and then the title. Back from the title returns to the author.
+bool App::newLiterature(std::string& name, std::string& text) {
+  ui::TextField author;
+  ui::TextField title;
+  author.maxLen = 200;  // of a whole address, the domain is kept
+  title.maxLen = 120;
+  while (textEntry("New literature note", "Author's last name, or a domain such as \"nix.dev\".", author, "Next")) {
+    if (xcore::litName(author.text, "x").empty()) {
+      message("Name not usable", "Use letters or digits in the author's name.");
+      continue;
+    }
+    while (textEntry("New literature note", "Title of the work.", title, "Create")) {
+      name = xcore::litName(author.text, title.text);
+      if (name.empty()) {
+        message("Title not usable", "Use letters or digits in the title.");
+        continue;
+      }
+      if (std::string book = xcore::bookIndexName(name); storage::noteExists(book)) name = std::move(book);
+      text = xcore::litContent(title.text);
+      return true;
+    }
+  }
+  return false;
+}
+
 // Finds a note by its name, or a journal day by its date.
 void App::findNote() {
   constexpr size_t kShown = 40;
@@ -3457,7 +3650,10 @@ void App::findNote() {
       names.pop_back();
       menu.title = "First " + std::to_string(kShown) + ": " + field.text;
     }
-    for (const std::string& name : names) menu.add(name.substr(0, name.size() - 3), "", true);
+    for (const std::string& name : names) {
+      xcore::NoteLabel label = xcore::noteLabel(name);
+      menu.add(std::move(label.name), std::move(label.from));
+    }
     const int i = runMenu(menu, "Open");
     if (i < 0) continue;  // back to the words, to change them
     openOrCreate(names[static_cast<size_t>(i)]);
@@ -3480,7 +3676,7 @@ void App::openNoteMenu() {
     const bool more = names.size() > kPage;
     if (more) names.pop_back();
     if (names.empty()) {
-      message("No notes here", "Choose \"Today\" or \"New zettel\" to start writing.");
+      message("No notes here", "Choose \"Today\", \"New zettel\" or \"Literature note\" to start writing.");
       places.pop_back();
       continue;
     }
@@ -3488,9 +3684,9 @@ void App::openNoteMenu() {
     menu.title = here.dir.empty() ? "All notes" : here.dir.substr(0, here.dir.size() - 1);
     for (const std::string& name : names) {
       const bool folder = name.back() == '/';
-      std::string label = name.substr(here.dir.size());
-      label.resize(label.size() - (folder ? 1 : 3));  // without "/" or ".mg"
-      menu.add(label, folder ? ">" : "", !folder);
+      // A folder by its own name, without the "/".
+      menu.add(folder ? name.substr(here.dir.size(), name.size() - here.dir.size() - 1) : xcore::noteLabel(name).name,
+               folder ? ">" : "");
     }
     if (more) menu.add("More", ">");
     menu.selected = here.selected;

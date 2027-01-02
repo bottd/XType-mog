@@ -57,6 +57,12 @@ std::string journalNameFromDate(const std::string& typed) {
   return journalName(part[0], part[1], part[2]);
 }
 
+std::string journalDate(const std::string& name) {
+  if (name.size() != 22 || !name.starts_with(kJournalDir)) return {};
+  const std::string date = name.substr(9, 4) + "-" + name.substr(14, 2) + "-" + name.substr(17, 2);
+  return journalNameFromDate(date) == name ? date : std::string{};
+}
+
 std::string zettelName(const std::string& typed) {
   std::string name = sanitizeNoteName(typed);
   if (isMogName(name)) name.resize(name.size() - 3);
@@ -66,7 +72,72 @@ std::string zettelName(const std::string& typed) {
   const size_t cut = name.find_first_of("-_");
   if (name.empty() || name[0] < '0' || name[0] > '9' || cut == std::string::npos) return {};
   if (name.find_first_not_of("-_", cut) == std::string::npos) return {};
-  return "zettel/" + name + ".mg";
+  return std::string(kZettelDir) + name + ".mg";
+}
+
+namespace {
+
+// Small letters and digits with '-' for whatever is between them. Apostrophes go
+// without a trace; a dot inside a word stays if `dots`, for domains.
+std::string slug(const std::string& typed, bool dots) {
+  auto alnum = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+  std::string out;
+  bool gap = false;
+  for (size_t i = 0; i < typed.size(); ++i) {
+    const char c = typed[i];
+    if (c == '\'') continue;
+    if (!alnum(c)) {
+      if (dots && c == '.' && !gap && !out.empty() && i + 1 < typed.size() && alnum(typed[i + 1])) {
+        out.push_back('.');
+      } else {
+        gap = true;
+      }
+      continue;
+    }
+    if (gap && !out.empty()) out.push_back('-');
+    gap = false;
+    out.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c);
+    if (out.size() >= kMaxNoteNameLen) break;
+  }
+  return out;
+}
+
+}  // namespace
+
+std::string litName(const std::string& author, const std::string& title) {
+  std::string who = author;
+  const size_t scheme = who.find("://");
+  if (scheme != std::string::npos) who.erase(0, scheme + 3);
+  const size_t end = who.find_first_of("/?#:");
+  if (end != std::string::npos && (scheme != std::string::npos || who.find('.') < end)) who.resize(end);
+  std::string folder = slug(who, true);
+  if (folder.compare(0, 4, "www.") == 0) folder.erase(0, 4);
+  const std::string name = slug(title, false);
+  if (folder.empty() || name.empty()) return {};
+  return std::string(kLitDir) + folder + "/" + name + ".mg";
+}
+
+namespace {
+constexpr std::string_view kIndexEnd = "/index.mg";
+}  // namespace
+
+std::string bookIndexName(const std::string& name) {
+  return name.substr(0, name.size() - 3) + std::string(kIndexEnd);
+}
+
+std::string bookName(const std::string& name) {
+  return name.ends_with(kIndexEnd) ? name.substr(0, name.size() - kIndexEnd.size()) + ".mg" : name;
+}
+
+std::string litContent(const std::string& title) {
+  const size_t from = title.find_first_not_of(' ');
+  if (from == std::string::npos) return {};
+  std::string out = "``attr:\ntitle \"";
+  for (const char c : title.substr(from, title.find_last_not_of(' ') + 1 - from)) {
+    if (c == '"' || c == '\\') out.push_back('\\');
+    out.push_back(c);
+  }
+  return out + "\"\n``\n\n";
 }
 
 uint32_t crc32Update(uint32_t crc, const void* data, size_t len) {

@@ -10,6 +10,7 @@
 // instead, so they do not travel with the removable card.
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,8 @@ std::vector<std::string> listNotes();  // not Mog notes; names without ".rtf"/".
 // after `after` ("" for the start), as full names; a folder's ends in "/". The
 // order is xcore::NotePage's.
 std::vector<std::string> listFolder(const std::string& dir, const std::string& after, size_t limit);
+// Calls `each` with the name of every Mog note in `dir` and the folders in it.
+void eachNote(const std::string& dir, const std::function<void(const std::string&)>& each);
 // The best matches for a query among all Mog notes, by name (xcore::NoteFinder).
 std::vector<std::string> findNotes(const std::string& query, size_t limit);
 std::string notePath(const std::string& name);
@@ -58,9 +61,9 @@ LoadResult loadNote(const std::string& name, xcore::TextBuffer& buf, bool rawMar
 // Writes the note as Rich Text (.rtf) or Markdown (.md) via a temporary file so
 // a power cut cannot leave a half-written note in place of the previous version.
 bool saveNote(const std::string& name, const xcore::TextBuffer& buf);
-// Creates a new empty note explicitly in Markdown (.md) or Rich Text (.rtf),
+// Creates a new note, empty or with `text`, explicitly in Markdown (.md) or Rich Text (.rtf),
 // independent of the global default setting.
-bool createNote(const std::string& name, bool asMarkdown);
+bool createNote(const std::string& name, bool asMarkdown, const std::string& text = {});
 // Makes the folders a Mog note's name goes through.
 bool makeFolders(const std::string& name);
 // Words in a note file.
